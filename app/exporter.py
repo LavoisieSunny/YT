@@ -80,4 +80,16 @@ def build_pack(channel_id: str, video: str, title: str, description: str,
         "checklist": cl,
     }
     (folder / "post.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        from app.tracker import record_post
+        record_post({
+            "channel": channel_id,
+            "platform": "youtube",
+            "title": title,
+            "hashtags": yt_hashtags or ig_hashtags,
+            "posted_at": time.strftime("%Y-%m-%dT%H:%M"),
+            "notes": "Status: draft (Ready to post pack generated)"
+        })
+    except Exception:
+        pass
     return {"folder": str(folder), "checklist": cl}

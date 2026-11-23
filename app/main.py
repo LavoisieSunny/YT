@@ -1,13 +1,15 @@
 import collections
+import json
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -24,17 +26,20 @@ from app.metadata.generator import generate as generate_metadata
 from app.metadata.ai_titles import generate_with_ai
 from app.thumbnail import make_thumbnail, pick_best_timestamp
 from app.trends.radar import autocomplete, search_radar
-from app import jobs, ytdlp_updater
+from app import jobs, projects, tracker, ytdlp_updater
 from app.config import (
     BASE_DIR, BUNDLE_DIR, CACHE_DIR, add_to_history, get_download_dir, get_history, get_settings, save_settings,
 )
 from app.downloader.engine import fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
-from app.utils.ffmpeg_utils import FFmpegError, FFmpegMissing, IS_MAC, IS_WIN, ffmpeg_available, find_binary, ensure_disk
+from app.utils.ffmpeg_utils import FFmpegError, FFmpegMissing, IS_MAC, IS_WIN, ffmpeg_available, find_binary, ensure_disk, safe_unlink, probe_duration
 from app.video_studio.engine import (
     assemble_kids_rhyme_video, assemble_music_video, clean_temp_storage, generate_ai_scene_image,
     generate_kids_narrator_speech, generate_kids_scene_image, get_kids_styles, get_storage_stats,
-    get_temp_dir, trim_media_file,
+    get_temp_dir, trim_media_file, build_synced_narration, mix_voice_music, repeat_video,
 )
+from app.worship.lyrics import parse_lrc, to_lrc, to_events, burn_lyrics
+from app.worship.loop import extend_audio, make_long_ambient_video
+from app.worship.sections import suggest_sections
 
 class RingBufferLogHandler(logging.Handler):
     def __init__(self, capacity: int = 100):
@@ -116,6 +121,28 @@ class CreateVideoRequest(BaseModel):
     max_duration: Optional[float] = None
     audio_start_time: float = 0.0
     audio_end_time: Optional[float] = None
+    overlays: Optional[List[str]] = None
+    background: bool = False
+    channel: str = ""
+
+
+class WorshipLyricVideoRequest(BaseModel):
+    image_paths: List[str]
+    audio_path: str
+    aspect_ratio: str = "9:16"
+    audio_start_time: float = 0.0
+    audio_end_time: Optional[float] = None
+    lyrics_timed: List[Dict[str, Any]]
+    overlays: Optional[List[str]] = None
+    background: bool = False
+    channel: str = ""
+
+
+class WorshipLongLoopRequest(BaseModel):
+    audio_path: str
+    minutes: float = 30.0
+    slideshow_path: Optional[str] = None
+    crossfade: float = 3.0
     background: bool = False
     channel: str = ""
 
@@ -133,10 +160,34 @@ class GenerateKidsSceneRequest(BaseModel):
     prompt: str
     style_id: str = "3d_pixar"
     aspect_ratio: str = "16:9"
+    character: str = ""
+    seed: Optional[int] = None
 
 
 class GenerateKidsVoiceoverRequest(BaseModel):
     lyrics: str
+    lang: str = "en"
+
+
+class CreateKidsSyncedVideoRequest(BaseModel):
+    image_paths: List[str]
+    lines: Optional[List[str]] = None
+    lyrics: Optional[str] = None
+    bg_music_path: Optional[str] = None
+    aspect_ratio: str = "16:9"
+    motion_type: str = "playful_bounce"
+    subtitle_style: str = "bubbly_yellow"
+    burn_subtitles: bool = True
+    background: bool = False
+    channel: str = ""
+    lang: str = "en"
+
+
+class RepeatVideoRequest(BaseModel):
+    filepath: str
+    target_minutes: float = 1.0
+    background: bool = False
+    channel: str = ""
 
 
 class CreateKidsVideoRequest(BaseModel):
@@ -172,6 +223,8 @@ class RenderClipperRequest(BaseModel):
     burn_hook_banner: bool = True
     background: bool = False
     channel: str = ""
+    draft: bool = False
+    source_permission: str = "own"
 
 
 class MetadataRequest(BaseModel):
@@ -520,7 +573,8 @@ def api_create_video(req: CreateVideoRequest):
         ensure_disk(out_dir, 2.0)
         try:
             final = Path(assemble_music_video(req.image_paths, audio_path, out_video, req.aspect_ratio,
-                                              req.max_duration, req.audio_start_time, req.audio_end_time))
+                                              req.max_duration, req.audio_start_time, req.audio_end_time,
+                                              overlays=req.overlays))
             _history("video", final.name, "AI Video Studio", "https://images.unsplash.com/photo-1544816155-12df9643f363?w=600",
                      f"mp4_{req.aspect_ratio}", final, "local://ai-video")
             return {"status": "success", "filepath": str(final), "filename": final.name, "stream_url": _stream_url(str(final))}
@@ -528,6 +582,109 @@ def api_create_video(req: CreateVideoRequest):
             _fail(e)
 
     return {"job_id": jobs.submit(work, "Worship video assemble")} if req.background else work()
+
+
+@app.get("/api/worship/verses")
+def api_worship_verses():
+    vf = BASE_DIR / "app" / "data" / "verses.json"
+    if not vf.exists():
+        return {}
+    try:
+        return json.loads(vf.read_text(encoding="utf-8"))
+    except Exception as e:
+        _fail(e)
+
+
+@app.get("/api/audio/suggest-sections")
+def api_audio_suggest_sections(path: str, length: int = 30):
+    src = _safe_media_path(path)
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    try:
+        return {"sections": suggest_sections(str(src), length=length)}
+    except Exception as e:
+        _fail(e)
+
+
+@app.post("/api/worship/lyric-video")
+def api_worship_lyric_video(req: WorshipLyricVideoRequest):
+    if not req.image_paths:
+        raise HTTPException(status_code=400, detail="At least 1 scene image is required")
+    audio_path = _resolve_audio(req.audio_path, "song")
+    for p in req.image_paths:
+        if not os.path.exists(p):
+            raise HTTPException(status_code=400, detail=f"Scene image missing: {p}")
+    out_dir = get_download_dir(req.channel) / "Worship_Videos"
+    slug = "Shorts_9x16" if req.aspect_ratio == "9:16" else "Widescreen_16x9"
+    out_video = out_dir / f"WorshipLyrics_{slug}_{int(time.time())}.mp4"
+    w, h = (1080, 1920) if req.aspect_ratio == "9:16" else (1920, 1080)
+
+    def work():
+        ensure_disk(out_dir, 3.0)
+        temp_dir = get_temp_dir(BASE_DIR)
+        raw_video = temp_dir / f"worship_raw_{int(time.time()*1000)}.mp4"
+        try:
+            with jobs.span(0, 70):
+                assemble_music_video(
+                    req.image_paths, audio_path, raw_video, req.aspect_ratio,
+                    audio_start_time=req.audio_start_time, audio_end_time=req.audio_end_time,
+                    overlays=req.overlays
+                )
+            dur = probe_duration(str(raw_video))
+            shift = req.audio_start_time or 0.0
+            adjusted = []
+            for item in req.lyrics_timed:
+                t = float(item.get("t", 0.0)) - shift
+                if 0 <= t <= dur:
+                    adjusted.append({"t": t, "text": item.get("text", "")})
+            events = to_events(adjusted, dur)
+            with jobs.span(70, 100):
+                burn_lyrics(str(raw_video), events, str(out_video), w, h)
+
+            _history("worship_lyric", out_video.name, "Worship Lyric Video",
+                     "https://images.unsplash.com/photo-1544816155-12df9643f363?w=600",
+                     f"mp4_lyric_{req.aspect_ratio}", out_video, "local://worship-lyric-video")
+            return {"status": "success", "filepath": str(out_video), "filename": out_video.name, "stream_url": _stream_url(str(out_video))}
+        except Exception as e:
+            _fail(e)
+        finally:
+            safe_unlink(raw_video)
+
+    return {"job_id": jobs.submit(work, "Worship lyric video assemble")} if req.background else work()
+
+
+@app.post("/api/worship/long-loop")
+def api_worship_long_loop(req: WorshipLongLoopRequest):
+    src = _safe_media_path(req.audio_path)
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    if req.minutes <= 0 or req.minutes > 180:
+        raise HTTPException(status_code=400, detail="Duration must be between 1 and 180 minutes")
+    out_dir = get_download_dir(req.channel) / "Worship_Long_Format"
+    target_sec = req.minutes * 60.0
+    out_audio = out_dir / f"{src.stem}_loop_{int(req.minutes)}m_{int(time.time())}.mp3"
+    out_video = out_dir / f"{src.stem}_ambient_{int(req.minutes)}m_{int(time.time())}.mp4" if req.slideshow_path else None
+
+    def work():
+        ensure_disk(out_dir, 6.0)
+        try:
+            extended_audio = extend_audio(str(src), target_sec, str(out_audio), crossfade=req.crossfade)
+            final_path = extended_audio
+            if req.slideshow_path and os.path.exists(req.slideshow_path):
+                final_path = make_long_ambient_video(req.slideshow_path, extended_audio, str(out_video), target_sec)
+                _history("worship_loop", Path(final_path).name, "Long Ambient Video",
+                         "https://images.unsplash.com/photo-1519681393784-d120267933ba?w=600",
+                         "mp4_long", Path(final_path), f"local://{Path(final_path).name}")
+            else:
+                _history("worship_loop", Path(final_path).name, "Long Ambient Audio",
+                         "https://images.unsplash.com/photo-1519681393784-d120267933ba?w=600",
+                         "mp3_long", Path(final_path), f"local://{Path(final_path).name}")
+
+            return {"status": "success", "filepath": str(final_path), "filename": Path(final_path).name, "stream_url": _stream_url(str(final_path))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Worship long loop")} if req.background else work()
 
 
 # ------------------------------------------------------------------ trimmer
@@ -566,7 +723,8 @@ def api_kids_generate_scene(req: GenerateKidsSceneRequest):
         raise HTTPException(status_code=400, detail="Scene prompt is required")
     out_path = get_download_dir() / "Kids_Scenes" / f"KidsScene_{req.style_id}_{int(time.time() * 1000)}.jpg"
     try:
-        saved = generate_kids_scene_image(prompt, req.style_id, req.aspect_ratio, out_path)
+        saved = generate_kids_scene_image(prompt, req.style_id, req.aspect_ratio, out_path,
+                                           character=req.character, seed=req.seed)
         return {"status": "success", "filepath": saved, "filename": out_path.name, "stream_url": _stream_url(saved)}
     except Exception as e:
         _fail(e)
@@ -579,10 +737,81 @@ def api_kids_generate_voiceover(req: GenerateKidsVoiceoverRequest):
         raise HTTPException(status_code=400, detail="Poem lyrics or storyline text is required")
     out_path = get_download_dir() / "Kids_Voiceovers" / f"KidsNarrator_{int(time.time())}.mp3"
     try:
-        saved = generate_kids_narrator_speech(lyrics, out_path)
+        saved = generate_kids_narrator_speech(lyrics, out_path, lang=req.lang)
         return {"status": "success", "filepath": saved, "filename": out_path.name, "stream_url": _stream_url(saved)}
     except Exception as e:
         _fail(e)
+
+
+@app.post("/api/kids/synced-video")
+def api_kids_synced_video(req: CreateKidsSyncedVideoRequest):
+    if not req.image_paths:
+        raise HTTPException(status_code=400, detail="At least 1 scene image is required")
+    lines = req.lines if req.lines else [ln.strip() for ln in (req.lyrics or "").splitlines() if ln.strip()]
+    if not lines:
+        raise HTTPException(status_code=400, detail="At least 1 line of lyrics/story is required")
+    for p in req.image_paths:
+        if not os.path.exists(p):
+            raise HTTPException(status_code=400, detail=f"Scene image missing: {p}")
+
+    slug = "Shorts_9x16" if req.aspect_ratio == "9:16" else "Widescreen_16x9"
+    out_dir = get_download_dir(req.channel) / "Kids_Rhymes"
+    out_video = out_dir / f"KidsRhyme_Synced_{slug}_{int(time.time())}.mp4"
+    temp_dir = get_temp_dir(BASE_DIR)
+    stamp = int(time.time() * 1000)
+    narration_mp3 = temp_dir / f"synced_narr_{stamp}.mp3"
+
+    def work():
+        ensure_disk(out_video.parent, 2.0)
+        mixed_mp3 = None
+        try:
+            scene_durs, groups = build_synced_narration(lines, len(req.image_paths), narration_mp3)
+            audio_for_assemble = str(narration_mp3)
+            if req.bg_music_path and os.path.exists(req.bg_music_path):
+                mixed_mp3 = temp_dir / f"synced_mix_{stamp}.mp3"
+                audio_for_assemble = mix_voice_music(str(narration_mp3), req.bg_music_path, str(mixed_mp3))
+
+            final = Path(assemble_kids_rhyme_video(
+                req.image_paths, audio_for_assemble, out_video, "\n".join(lines), req.aspect_ratio,
+                durations=scene_durs, groups=groups,
+                motion_type=req.motion_type, subtitle_style=req.subtitle_style, burn_subtitles=req.burn_subtitles
+            ))
+            _history("kids_video", final.name, "Kids Rhyme & Story Studio (Synced)",
+                     "https://images.unsplash.com/photo-1596461404969-9ae70f2830c1?w=600",
+                     f"mp4_kids_{req.aspect_ratio}", final, "local://kids-synced-video")
+            return {"status": "success", "filepath": str(final), "filename": final.name, "stream_url": _stream_url(str(final))}
+        except Exception as e:
+            _fail(e)
+        finally:
+            safe_unlink(narration_mp3)
+            if mixed_mp3:
+                safe_unlink(mixed_mp3)
+
+    return {"job_id": jobs.submit(work, "Kids synced video assemble")} if req.background else work()
+
+
+@app.post("/api/video/repeat")
+def api_video_repeat(req: RepeatVideoRequest):
+    src = _safe_media_path(req.filepath)
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Source video not found")
+    if req.target_minutes <= 0:
+        raise HTTPException(status_code=400, detail="Target minutes must be greater than 0")
+    out_dir = get_download_dir(req.channel) / "Compilations"
+    out_video = out_dir / f"{src.stem}_loop_{int(req.target_minutes)}m_{int(time.time())}.mp4"
+
+    def work():
+        ensure_disk(out_dir, 2.0)
+        try:
+            final = repeat_video(str(src), req.target_minutes, str(out_video))
+            _history("repeat", Path(final).name, "Compilation Looper",
+                     "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=600",
+                     "mp4_repeat", Path(final), f"local://{Path(final).name}")
+            return {"status": "success", "filepath": str(final), "filename": Path(final).name, "stream_url": _stream_url(str(final))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Repeat video compilation")} if req.background else work()
 
 
 @app.post("/api/kids/create-video")
@@ -637,7 +866,8 @@ def api_clipper_render(req: RenderClipperRequest):
         ensure_disk(out_path.parent, 2.0)
         try:
             clip = Path(render_viral_clip(source, req.start_time, req.duration, req.reframing_mode, req.subtitle_style,
-                                          req.subtitle_text, req.hook_title, req.burn_hook_banner, out_path, BASE_DIR, notes))
+                                          req.subtitle_text, req.hook_title, req.burn_hook_banner, out_path, BASE_DIR, notes,
+                                          draft=req.draft, source_permission=req.source_permission))
             _history("clipper", req.hook_title or clip.name, "Viral Shorts & Reels Clipper",
                      "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600", "mp4_9x16_reel", clip, source)
             transcript, clean_notes = "", []
@@ -734,6 +964,80 @@ def api_export_pack(req: ExportPackRequest):
         return {"status": "success", "folder": pack["folder"], "checklist": pack["checklist"]}
     except Exception as e:
         _fail(e, 400 if isinstance(e, ValueError) else 500)
+
+
+# ------------------------------------------------------------------ projects
+_PID_RE = re.compile(r"^[a-f0-9]{8,16}$")
+
+
+@app.get("/api/projects")
+def api_list_projects(channel: str = ""):
+    return {"projects": projects.list_projects(channel)}
+
+
+@app.post("/api/projects")
+def api_save_project(proj: dict):
+    try:
+        return {"status": "saved", "project": projects.save_project(proj)}
+    except Exception as e:
+        _fail(e)
+
+
+@app.get("/api/projects/{pid}")
+def api_get_project(pid: str):
+    if not _PID_RE.match(pid):
+        raise HTTPException(status_code=400, detail="Invalid project ID format")
+    try:
+        return projects.load_project(pid)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+    except Exception as e:
+        _fail(e)
+
+
+@app.delete("/api/projects/{pid}")
+def api_delete_project(pid: str):
+    if not _PID_RE.match(pid):
+        raise HTTPException(status_code=400, detail="Invalid project ID format")
+    deleted = projects.delete_project(pid)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"status": "deleted", "id": pid}
+
+
+# ------------------------------------------------------------------ tracker
+@app.get("/api/posts")
+def api_list_posts(channel: str = ""):
+    return {"posts": tracker.list_posts(channel)}
+
+
+@app.post("/api/posts")
+def api_create_post(data: dict):
+    try:
+        return {"status": "recorded", "post": tracker.record_post(data)}
+    except Exception as e:
+        _fail(e)
+
+
+@app.put("/api/posts/{post_id}")
+def api_update_post(post_id: str, updates: dict):
+    res = tracker.update_post(post_id, updates)
+    if not res:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"status": "updated", "post": res}
+
+
+@app.delete("/api/posts/{post_id}")
+def api_delete_post(post_id: str):
+    deleted = tracker.delete_post(post_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"status": "deleted", "id": post_id}
+
+
+@app.get("/api/posts/summary")
+def api_posts_summary(channel: str = ""):
+    return tracker.get_summary(channel)
 
 
 

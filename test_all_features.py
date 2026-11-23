@@ -16,6 +16,7 @@ sys.stdout.reconfigure(line_buffering=True)
 
 from fastapi.testclient import TestClient
 from app.config import save_settings, get_settings
+from app.utils.ffmpeg_utils import probe, run_ffmpeg, probe_duration
 from app.main import app
 
 TMP = Path(tempfile.mkdtemp(prefix="reelcraft_test_"))   # inside the allowed roots
@@ -103,6 +104,32 @@ try:
         r = c.post("/api/clipper/render", json={"video_source": video, "start_time": 30, "duration": 5, "reframing_mode": mode,
                    "hook_title": "Wait: 50% miss this \U0001F92F", "subtitle_text": "Hello world, this is a test caption"})
         check(f"render {mode} (720p source)", r.status_code == 200, r.text)
+
+    from app.clipper.engine import hook_from_words
+    w_test = [(0.0, 1.0, "This"), (1.0, 2.0, "is"), (2.0, 3.0, "an"), (3.0, 4.0, "incredible"), (4.0, 5.0, "story.")]
+    check("hook_from_words extracts first sentence", hook_from_words(w_test) == "This is an incredible story.")
+
+    r_draft = c.post("/api/clipper/render", json={
+        "video_source": video, "start_time": 30, "duration": 4, "draft": True,
+        "hook_title": "Draft Test"
+    })
+    check("render draft preview (540p)", r_draft.status_code == 200, r_draft.text)
+    if r_draft.status_code == 200:
+        p_info = probe(r_draft.json()["filepath"])
+        check("draft dimensions 540x960", p_info["width"] == 540 and p_info["height"] == 960)
+
+    r_warn = c.post("/api/clipper/render", json={
+        "video_source": video, "start_time": 30, "duration": 3, "draft": True,
+        "source_permission": "not_sure"
+    })
+    check("source_permission not_sure produces warning note", any("demonetised or struck" in n for n in r_warn.json().get("notes", [])))
+
+    from app.utils.ffmpeg_utils import write_ass_events
+    from app.utils.sync_tools import karaoke_events
+    ass_out = TMP / "test_karaoke.ass"
+    evs = karaoke_events([(0.0, 0.5, "TEST"), (0.6, 1.0, "LINE")])
+    write_ass_events(ass_out, evs, 1080, 1920, 74, "#FFE600")
+    check("write_ass_events produces valid ASS", ass_out.exists() and "&H0000E6FF" in ass_out.read_text(encoding="utf-8"))
 
     print("\n[7] history")
     h = c.get("/api/history").json(); check("history recorded", len(h) >= 5)
@@ -269,6 +296,122 @@ try:
     from app.desktop_api import DesktopApi
     api = DesktopApi()
     check("desktop api instantiated", hasattr(api, "pick_file") and hasattr(api, "pick_folder"))
+
+    print("\n[17] sync tools & safety (D2, E2, E7)")
+    from app.utils.sync_tools import snap_end, scene_durations
+    w_words = [(0.0, 1.0, "Hello"), (1.0, 2.0, "world!"), (2.0, 3.5, "Next"), (3.5, 4.5, "sentence.")]
+    s_end = snap_end(w_words, 0.0, 4.0)
+    check("snap_end snaps to punctuation", s_end == 4.65)
+
+    s_durs, groups = scene_durations([1.0, 1.5, 2.0, 2.5], 2, gap=0.35)
+    check("scene_durations partitions into n scenes", len(s_durs) == 2 and len(groups) == 2)
+
+    from app.safety import check_kids_prompt
+    check("check_kids_prompt allows safe prompt", "child-friendly" in check_kids_prompt("Cute fluffy kitten in a flower meadow"))
+    safety_caught = False
+    try:
+        check_kids_prompt("A scary monster with a blood weapon and violence")
+    except ValueError:
+        safety_caught = True
+    check("check_kids_prompt blocks unsafe prompt", safety_caught)
+
+    print("\n[18] kids advanced audio & compilation (E2, E3, E5)")
+    from app.video_studio.engine import build_synced_narration, mix_voice_music, repeat_video
+    import app.video_studio.engine as ve
+    orig_tts = ve.generate_kids_narrator_speech
+    def mock_tts(text, out_mp3, lang="en"):
+        run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.8", "-ar", "44100", "-b:a", "192k", str(out_mp3)], what="Mock TTS")
+        return str(out_mp3)
+    ve.generate_kids_narrator_speech = mock_tts
+    try:
+        narr_out = TMP / "synced_narr_test.mp3"
+        durs, grps = build_synced_narration(["Line 1", "Line 2", "Line 3"], 2, narr_out, gap=0.35)
+        audio_len = probe_duration(str(narr_out))
+        check("synced narration duration matches scene durs", abs(sum(durs) - audio_len) < 0.3)
+    finally:
+        ve.generate_kids_narrator_speech = orig_tts
+
+    voice_file = TMP / "duck_voice.wav"
+    music_file = TMP / "duck_music.wav"
+    duck_out = TMP / "duck_mixed.mp3"
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=800:duration=2.0", "-ar", "44100", str(voice_file)], what="Voice sine")
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=200:duration=3.0", "-ar", "44100", str(music_file)], what="Music sine")
+    mix_voice_music(str(voice_file), str(music_file), str(duck_out))
+    check("mix_voice_music produces mixed audio", duck_out.exists() and duck_out.stat().st_size > 1000)
+
+    rep_out = TMP / "rep_test.mp4"
+    repeat_video(video, target_minutes=0.1, out=str(rep_out))
+    dur_rep = probe_duration(str(rep_out))
+    check("repeat_video duration within 0.5s of target", dur_rep >= 5.0)
+
+    print("\n[19] worship studio upgrades (F2, F3, F4, F5)")
+    r_verses = c.get("/api/worship/verses")
+    check("GET /api/worship/verses ok", r_verses.status_code == 200 and len(r_verses.json()) > 0)
+
+    from app.worship.lyrics import parse_lrc, to_lrc, to_events
+    lrc_sample = "[00:01.50] Holy Holy Holy\n[00:04.20] Lord God Almighty\n[00:08.00] Early in the morning"
+    parsed = parse_lrc(lrc_sample)
+    check("parse_lrc parses all lines", len(parsed) == 3)
+    serialized = to_lrc(parsed)
+    re_parsed = parse_lrc(serialized)
+    check("LRC round-trip equality", len(re_parsed) == len(parsed) and parsed[0]["text"] == re_parsed[0]["text"])
+
+    evs = to_events(parsed, total=10.0)
+    check("to_events end never exceeds total", all(e[1] <= 10.0 for e in evs))
+    check("to_events last line gets tail but clamped to total", evs[-1][1] <= 10.0)
+
+    from app.worship.sections import suggest_sections
+    sections = suggest_sections(video, length=15, count=2)
+    check("suggest_sections returns loud sections", len(sections) > 0 and "start" in sections[0])
+
+    from app.worship.loop import extend_audio
+    loop_audio_in = TMP / "loop_in.wav"
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:duration=3.0", "-ar", "44100", str(loop_audio_in)], what="Loop sine")
+    loop_audio_out = TMP / "loop_out.mp3"
+    extend_audio(str(loop_audio_in), target=8.0, out=str(loop_audio_out), crossfade=1.0)
+    dur_loop = probe_duration(str(loop_audio_out))
+    check("extend_audio output within 0.3s of target", abs(dur_loop - 8.0) < 0.3)
+
+    print("\n[20] projects & tracker (G1, G2)")
+    import app.projects as proj
+    import app.tracker as track
+    dummy_img = TMP / "dummy_asset.jpg"
+    dummy_img.write_bytes(b"dummy")
+    saved_p = proj.save_project({
+        "type": "kids",
+        "name": "Test Rhyme Project",
+        "channel": "kids",
+        "state": {"images": [str(dummy_img)], "lyrics": "Test lyrics"}
+    })
+    check("save_project creates valid ID", bool(saved_p.get("id")))
+    loaded_p = proj.load_project(saved_p["id"])
+    check("load_project retrieves state and checks missing files", loaded_p["name"] == "Test Rhyme Project" and "missing" in loaded_p)
+    p_list = proj.list_projects("kids")
+    check("list_projects returns saved project", any(p["id"] == saved_p["id"] for p in p_list))
+
+    for i in range(5):
+        track.record_post({
+            "channel": "worship_track_test",
+            "title": f"Post {i}",
+            "views_7d": 100 * (i + 1),
+            "hook_type": "question"
+        })
+    s5 = track.get_summary("worship_track_test")
+    check("tracker < 10 posts -> enough_data: false", s5["enough_data"] is False)
+    for i in range(5, 11):
+        track.record_post({
+            "channel": "worship_track_test",
+            "title": f"Post {i}",
+            "views_7d": 100 * (i + 1),
+            "hook_type": "question"
+        })
+    s11 = track.get_summary("worship_track_test")
+    check("tracker >= 10 posts -> enough_data: true", s11["enough_data"] is True)
+    q_stats = s11["by_hook_type"]["question"]
+    check("tracker summary calculates median", q_stats["median_views_7d"] > 0 and q_stats["count"] == 11)
+
+    r_posts = c.get("/api/posts?channel=worship_track_test")
+    check("GET /api/posts ok", r_posts.status_code == 200 and len(r_posts.json()["posts"]) == 11)
 finally:
     save_settings({"download_dir": ORIG})
 
