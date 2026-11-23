@@ -95,8 +95,13 @@ def main():
     if mode != "--browser":
         try:
             import webview
-            webview.create_window("ReelCraft Studio", url, width=1180, height=780,
-                                  min_size=(900, 600), background_color="#0b0d11")
+            from app.desktop_api import DesktopApi
+            api = DesktopApi()
+            window = webview.create_window(
+                "ReelCraft Studio", url, width=1180, height=780,
+                min_size=(900, 600), background_color="#0b0d11", js_api=api
+            )
+            api.window = window
             webview.start(debug=False)                      # blocks until the window closes
             return
         except Exception as e:

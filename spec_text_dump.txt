@@ -1,0 +1,1433 @@
+=== Page 1 ===
+ReelCraft Studio — Implementation Spec v2 (for the coding
+agent)
+Audience: an AI coding agent (or developer) that has the project folder YT developer/ open.
+Goal: ﬁnish the app so ONE person can run THREE channels (Clips, Kids, Worship) on an 8 GB
+Windows laptop, and export ﬁnished, ready-to-post content (video + thumbnail + title +
+description + hashtags).
+Read section 0 ﬁrst. Then do the phases in order. Each task has: Goal, Theory (why), Files, Steps
+(code), Acceptance.
+0. Rules for the agent (non-negotiable)
+1. Never break the test suite.python test_all_features.py currently passes 37/37. Run it
+after EVERY task. Add tests for every new feature.
+2. One task = one git commit. Run git init ﬁrst if there is no repo. Commit message = task
+id (e.g. A3 transcript out of notes).
+3. Hardware budget: 8 GB RAM, 4-core CPU, no GPU. Only ONE heavy job at a time
+(heavy_job() in app/utils/ffmpeg_utils.py). Never load a model and keep it; load ->
+use -> del -> gc.collect().
+4. All ffmpeg calls go through run_ffmpeg() (never subprocess.run(["ffmpeg"...])). It
+gives real error text, progress, cancel and low CPU priority.
+5. All FastAPI endpoints are plain def (not async def) because they block; FastAPI runs
+def endpoints in a thread pool.
+6. Never put untrusted text into innerHTML. Titles, transcripts, ﬁlenames, AI output and API
+data go through textContent / createElement. (A hostile YouTube title once could have
+read local ﬁles through /api/stream-file.)
+7. Text drawn by ffmpeg (drawtext) must use textfile= + expansion=none (so 
+ % : , ;
+[ ] \ ' never break the ﬁlter). Subtitles use ASS ﬁles (subtitles=file.ass with
+cwd=temp_dir, relative name — avoids Windows path escaping).
+8. Strip emoji before drawing text with ffmpeg (strip_emoji()); Arial/DejaVu have no
+emoji glyphs and print empty boxes.
+9. Secrets (API keys) are never returned by any GET endpoint, never logged, never put in the
+zip. .app_data/ is git-ignored.
+10. Temp ﬁles live only in BASE_DIR/.studio_temp and BASE_DIR/.clipper_temp, are
+deleted in finally: blocks, and the folders are cleaned at startup.
+11. Honest UI text. No claim the code does not deliver (no "AI viral prediction", "lossless" for
+YouTube audio, "voice conversion"). Scores are labelled "relative to this video".
+12. Mark anything you could not test on the real target (Windows + real YouTube/Instagram +
+WebView2) as UNVERIFIED in the commit message and in README.md.
+Deﬁnition of done for every task: code + test + pyflakes clean + JS passes node --check + no
+new alert() of raw data + commit.
+=== Page 2 ===
+1. Project map
+Current (already exists)
+YT developer/
+run.py                     launcher (picks free port, desktop window or
+browser, calls ytdlp_updater.activate() FIRST)
+build_exe.py               PyInstaller build
+start.bat  requirements.txt  requirements-dev.txt  test_all_features.py
+README.md  FIXES.md
+app/
+main.py                  FastAPI routes (all `def`), path guard,
+TrustedHost guard
+config.py                settings (whitelist schema), history (locked,
+atomic), BASE_DIR / DATA_DIR / CACHE_DIR
+jobs.py                  background jobs with progress + cancel   (NOT
+YET USED by endpoints)
+ytdlp_updater.py         loads newest yt-dlp zip from user data folder
+utils/ffmpeg_utils.py    run_ffmpeg, heavy_job, probe, fonts,
+strip_emoji, wrap_text, write_text_file, write_ass, even_cues
+downloader/engine.py     yt-dlp downloads + platform detection
+clipper/engine.py        energy analysis, face crop, ASS subtitles,
+render_viral_clip
+video_studio/engine.py   worship + kids slideshow videos, narrator,
+trimmer
+audio_studio/mastering.py   convolution reverb + two-pass loudnorm
+ai_music/client.py       voice presets (NOT neural conversion), stem
+separation (opt-in)
+metadata/generator.py    offline titles/hashtags (lowercase)
+metadata/ai_titles.py    optional Claude API titles with offline fallback
+trends/radar.py          YouTube Data API trend/outlier scoring
+static/index.html  static/js/app.js  static/css/app.css
+=== Page 3 ===
+Target (new ﬁles this spec adds)
+PHASE A — Must-ﬁx bugs (do these before anything else)
+A1. build_exe.py — the exe would crash at startup
+Theory.run.py calls ytdlp_updater.activate(), which puts a yt-dlp zip ﬁrst on sys.path, so
+yt-dlp can be updated without pip. PyInstaller's own importer always wins over sys.path, so yt-
+dlp must be excluded from the bundle (--exclude-module=yt_dlp) and a ﬁrst copy shipped as
+data (yt_dlp_base.zip). Two traps: (1) if the zip is missing, the exe starts and dies with
+ModuleNotFoundError: yt_dlp. (2) excluding yt_dlp also hides the standard-library modules
+only yt-dlp imports (sqlite3, ssl, http.cookiejar …) from PyInstaller's analysis, so they must be
+listed as hidden imports. Veriﬁed in a simulation: with the seed zip the app starts and imports yt-
+dlp from the zip; without it, startup crashes.
+Edit build_exe.py:
+app/
+channels.py              channel profiles (Clips / Kids / Worship):
+defaults, load/save
+exporter.py              "Ready to post" pack: video + thumbnail +
+title/description/hashtags + checklist
+thumbnail.py             best-frame picker + text overlay (1280x720 or
+1080x1920 cover)
+projects.py              save / open / list projects (assets copied out
+of temp)
+tracker.py               posted-content tracker (manual metrics -> what
+works for YOU)
+desktop_api.py           pywebview bridge: native file picker
+safety.py                kids prompt blocklist + rights/AI-disclosure
+helpers
+utils/sync_tools.py      pure timing functions (sentence snap, karaoke
+tags, kids scene timing)  <- code in Appendix A
+worship/lyrics.py        LRC parsing, tap-to-sync data -> ASS
+worship/loop.py          seamless audio extension (acrossfade doubling)
+tests/                     (optional) split test_all_features.py into per-
+feature files
+.gitignore
+=== Page 4 ===
+In build_executable():
+call ensure_seed(ROOT_DIR / "yt_dlp_base.zip") ﬁrst;
+ALWAYS add f"--add-data={seed}{sep}." (remove the if seed.exists());
+add *[f"--hidden-import={m}" for m in YTDLP_NEEDS];
+delete --hidden-import=gallery_dl (nothing imports it);
+keep --hidden-import=cv2 --collect-data=cv2 (face model xml).
+Acceptance (Windows): build, copy dist/ReelCraft-Studio/ to a PC/VM with no Python and
+no FFmpeg-on-PATH (ffmpeg in bin/), launch, paste a YouTube URL, probe works. If the exe
+closes instantly run it from cmd; log: 
+ %LOCALAPPDATA%\ReelCraft
+Studio\.app_data\reelcraft.log. Mark UNVERIFIED until done.
+A2. app/static/js/app.js ~line 1441 — undeﬁned variable
+kidsPromptInput does not exist; the element id is kidsScenePromptInput. After a kids video
+renders with an empty lyrics box, JS throws and shows "Video render error" even though the
+video was created.
+python
+YTDLP_NEEDS = """asyncio atexit sqlite3 ssl http.client http.cookiejar
+http.cookies http.server html.parser
+html.entities email.header email.message email.utils xml.etree.ElementTree
+hmac secrets uuid mimetypes netrc
+optparse getpass ctypes ctypes.wintypes msvcrt quopri fileinput pkgutil
+concurrent.futures zipimport
+importlib.resources sysconfig locale calendar bisect heapq tokenize zlib
+shlex textwrap""".split()
+def ensure_seed(path):
+"""Download the yt-dlp zipapp once; fail the build loudly if it is
+missing."""
+if path.exists() and path.stat().st_size > 1_000_000:
+return
+import urllib.request
+print("Downloading yt-dlp seed zip ...")
+urllib.request.urlretrieve("https://github.com/yt-dlp/yt-
+dlp/releases/latest/download/yt-dlp", path)
+if path.stat().st_size < 1_000_000:
+raise SystemExit("yt_dlp_base.zip download failed - build stopped.")
+js
+const kidsTopic = kidsLyricsInput.value.trim() ||
+kidsScenePromptInput.value.trim() || data.filename.replace(/\.mp4$/i, '');
+=== Page 5 ===
+Add a guard test:npx eslint --no-eslintrc with 
+ {"env":
+{"browser":true,"es2022":true},"parserOptions":{"ecmaVersion":2022},"rules":{"no-
+undef":"error"}} must report 0 errors.
+A3. app/main.pyapi_clipper_render — transcript shown as an alert
+The engine passes the transcript inside notes ("Transcript: ..."); the page shows every note
+with alert(). Separate them:
+(Cleaner long-term: change render_viral_clip(..., notes) to also accept info: dict and
+write info["transcript"] = .... Do that when touching D2.)
+A4. Settings UI + never send secrets to the page
+Problem.ig_hashtag_limit, youtube_api_key, anthropic_api_key exist in config.py but
+there is no UI for the Claude key / limit, and GET /api/settings returns the keys to the browser.
+1. main.py:
+2. config.py — clamp the limit inside save_settings: 
+ if k == "ig_hashtag_limit": v =
+max(1, min(30, v)).
+3. index.html — a Settings card (new tab "Settings" is best; it will also hold channel proﬁles
+in Phase C):
+python
+transcript, clean_notes = "", []
+for n in notes:
+if n.startswith("Transcript: "):
+transcript = n[len("Transcript: "):]
+else:
+clean_notes.append(n)
+...
+return {"status": "success", "filepath": str(clip), "filename": clip.name,
+"stream_url": _stream_url(str(clip)), "notes": clean_notes,
+"transcript": transcript}
+python
+@app.get("/api/settings")
+def api_get_settings():
+s = get_settings()
+for k in ("youtube_api_key", "anthropic_api_key"):
+s[k + "_set"] = bool(s.get(k))
+s[k] = ""                                   # secrets never leave the
+server
+return s
+=== Page 6 ===
+4. app.js:
+html
+<div class="metadata-card" id="aiSettingsCard">
+<label>Claude API key (optional, better titles)</label>
+<input type="password" id="anthropicKeyInput" placeholder="sk-ant-...
+(leave empty to keep the saved key)" autocomplete="off">
+<label>YouTube Data API key (Trend Radar)</label>
+<input type="password" id="youtubeKeyInput" placeholder="leave empty to
+keep the saved key" autocomplete="off">
+<label>Instagram hashtag limit</label>
+<input type="number" id="igLimitInput" min="1" max="30" value="5">
+<button class="btn-secondary" id="btnSaveAiSettings">Save</button> <span
+id="aiSettingsStatus"></span>
+</div>
+js
+document.getElementById('btnSaveAiSettings').addEventListener('click', async
+() => {
+const body = { ig_hashtag_limit:
+parseInt(document.getElementById('igLimitInput').value, 10) || 5 };
+const a = document.getElementById('anthropicKeyInput').value.trim(); if (a)
+body.anthropic_api_key = a;   // only send if typed
+const y = document.getElementById('youtubeKeyInput').value.trim();   if (y)
+body.youtube_api_key = y;
+const r = await fetch('/api/settings', {method: 'POST', headers: {'Content-
+Type': 'application/json'}, body: JSON.stringify(body)});
+document.getElementById('aiSettingsStatus').textContent = r.ok ? 'Saved ✓'
+: 'Failed';
+document.getElementById('anthropicKeyInput').value = '';
+document.getElementById('youtubeKeyInput').value = '';
+loadSettingsStatus();
+});
+async function loadSettingsStatus() {            // shows "saved ✓"
+placeholders instead of the key
+const s = await (await fetch('/api/settings')).json();
+document.getElementById('anthropicKeyInput').placeholder =
+s.anthropic_api_key_set ? 'saved ✓ (type to replace)' : 'sk-ant-...';
+document.getElementById('youtubeKeyInput').placeholder  =
+s.youtube_api_key_set ? 'saved ✓ (type to replace)' : 'paste key';
+document.getElementById('igLimitInput').value = s.ig_hashtag_limit || 5;
+}
+=== Page 7 ===
+5. Update loadRadarApiKey() so it no longer copies a key into the Radar input (it only shows
+the placeholder). The Radar "Save key" button must send the key only when non-empty.
+Theory. A secret that is returned to the page can be read by any script on that page. Write-
+only secrets are the standard pattern.
+A5. Claude call delays every render
+api_clipper_render calls generate_with_ai(...) (up to 30 s network) after the video is
+ﬁnished. Delete the ig_limit, api_key, meta = generate_with_ai(...) lines and
+"metadata": meta from the response. The JS already falls back to 
+ POST
+/api/metadata/generate when data.metadata is missing, so the card still appears, just without
+blocking the render.
+A6. Tests must not touch real user data
+Tests currently write into the real .app_data/download_history.json (37 test entries; it also
+contained a Windows username). In test_all_features.py, directly after TMP = ...:
+(add_to_history/get_settings read those module globals at call time, so the patch works. It
+must run BEFORE the ﬁrst save_settings(...) call.)
+A7. Repository hygiene (do before sharing the project anywhere)
+Delete: extracted_fixed/, nested YT_developer_fixed.zip, test.mp4,
+.app_data/download_history.json, .app_data/settings.json, .app_data/cache/.
+Create .gitignore:
+README: remove any claim not delivered (see rule 11).
+python
+import app.config as cfg
+cfg.HISTORY_FILE = TMP / "history.json"
+cfg.SETTINGS_FILE = TMP / "settings.json"
+.app_data/
+downloads/
+.studio_temp/
+.clipper_temp/
+dist/
+build/
+*.mp4
+*.mp3
+*.wav
+__pycache__/
+yt_dlp_base.zip
+=== Page 8 ===
+PHASE B — Reliability (what a daily user feels)
+B1. Progress bar + Cancel on every heavy render
+Theory. A render is one long HTTP request. The user sees a frozen button for minutes, cannot
+cancel, and ffmpeg keeps running if the page is closed. Fix = background jobs: the endpoint
+returns {"job_id"} immediately; the page polls GET /api/jobs/<id> every 500 ms; Cancel
+calls POST /api/jobs/<id>/cancel, which kills the ffmpeg process. app/jobs.py and the new
+run_ffmpeg(..., expected=seconds) are already written and tested: progress is parsed from
+ffmpeg's -progress pipe:1 (out_time_us / expected output length); cancel took 0.05 s and left
+no orphan process.
+Steps.
+1. main.py — add from app import jobs and:
+2. Convert EVERY heavy endpoint with this pattern (/api/clipper/render,
+/api/video/create, /api/kids/create-video, /api/audio/master-worship,
+/api/media/trim, /api/ai/transform, and the new endpoints in later phases): validate
+inputs ﬁrst (raise HTTPException 400 outside the job), then put the work in an inner
+work() and return _run(background, "Title", work); add 
+ background: bool =
+False to the signature.
+python
+@app.get("/api/jobs/{job_id}")
+def api_job(job_id: str):
+j = jobs.get(job_id)
+if not j:
+raise HTTPException(status_code=404, detail="Job not found")
+return j
+@app.post("/api/jobs/{job_id}/cancel")
+def api_job_cancel(job_id: str):
+return {"cancelled": jobs.cancel(job_id)}
+def _run(background: bool, title: str, fn):
+"""background=True -> {"job_id"} now; the page polls /api/jobs/<id>."""
+if background:
+return {"job_id": jobs.submit(fn, title)}
+try:
+return fn()
+except Exception as e:
+_fail(e)
+=== Page 9 ===
+3. Engines — give the bar real numbers:
+video_studio/engine.py::_render_image_clip: 
+ run_ffmpeg([...], what=...,
+expected=duration).
+_assemble: import from app import jobs; per scene 
+ jobs.message(f"Rendering
+scene {i+1} of {n}") and 
+ with jobs.span(i/n*90, (i+1)/n*90):
+make_clip(...); ﬁnal mux 
+ with jobs.span(90, 100): run_ffmpeg([...],
+expected=total).
+clipper/engine.py::render_viral_clip: expected=duration.
+audio_studio/mastering.py: chain call expected=<input duration + rt60>.
+Without expected, the bar stays at 0 for that step.
+4. app.js — one helper pair, then replace each heavy fetch(...) with runJob(...):
+python
+@app.post("/api/clipper/render")
+def api_clipper_render(req: RenderClipperRequest, background: bool = False):
+source = req.video_source.strip()
+if not source:
+raise HTTPException(status_code=400, detail="Video source is
+required.")
+def work():
+...existing body, returns the response dict...
+return _run(background, "Clip render", work)
+=== Page 10 ===
+Next to every Render button add <progress max="100">, a status line (message) and a Cancel
+button (cancelJob()). When error says "Cancelled", show a neutral "Cancelled", not a red
+error. Acceptance (tests, already proven in a prototype): POST with ?background=true returns
+job_id; polling shows rising progress ending done; a second job started while the ﬁrst runs
+shows status queued until the ﬁrst ﬁnishes; cancel ends in cancelled in < 1 s and 
+ pgrep -x
+ffmpeg is empty afterwards.
+B2. Disk-space check + startup cleanup
+Theory. 8 GB laptops often have little free disk; a render that dies at 90 % wastes time. A crash
+leaves temp ﬁles.
+js
+async function api(path, opts = {}) {
+const r = await fetch(path, {headers: {'Content-Type': 'application/json'},
+...opts});
+const d = await r.json().catch(() => ({}));
+if (!r.ok) throw new Error(d.detail || `Request failed (${r.status})`);
+return d;
+}
+async function runJob(path, body, onProgress) {
+const {job_id} = await api(path + (path.includes('?') ? '&' : '?') + 
+'background=true',
+{method: 'POST', body: JSON.stringify(body)});
+window.currentJob = job_id;
+while (true) {
+const j = await api('/api/jobs/' + job_id);
+onProgress(j.progress, j.message);
+if (j.status === 'done') return j.result;
+if (j.status === 'error') throw new Error(j.error);
+if (j.status === 'cancelled') throw new Error('Cancelled');
+await new Promise(r => setTimeout(r, 500));
+}
+}
+function cancelJob() { if (window.currentJob)
+api(`/api/jobs/${window.currentJob}/cancel`, {method: 'POST'}); }
+python
+# app/utils/ffmpeg_utils.py
+def ensure_disk(path, need_gb: float = 2.0):
+free = shutil.disk_usage(str(path)).free / 1e9
+if free < need_gb:
+raise FFmpegError(f"Only {free:.1f} GB free on that drive - need
+about {need_gb} GB.")
+=== Page 11 ===
+Call ensure_disk(get_download_dir(), 2.0) at the start of each work() (use 6 GB for
+loop/long-video tasks in Phase F). main.py:
+B3. Health / ﬁrst-run panel
+Goal. A "System status" modal that explains in plain words what is missing and how to ﬁx it.
+Backend: extend GET /api/health (keep existing keys) with:
+Frontend: render each item as a row: green tick, or red cross + one-line ﬁx text:
+ffmpeg missing → "Install: winget install Gyan.FFmpeg, then restart."
+opencv missing → "Face tracking disabled (centre crop used). pip install opencv-python-
+headless."
+faster_whisper missing → "Auto-subtitles off (type captions instead)."
+disk_free_gb < 3 → "Low disk space." Include a Copy diagnostics button: copies
+/api/health JSON + yt-dlp version + last 50 lines of reelcraft.log (add 
+ GET
+/api/system/log-tail, returns text, max 8 KB). Show the modal automatically on ﬁrst
+launch if ffmpeg is missing.
+B4. Native ﬁle picker (no more typing paths)
+Theory. In the pywebview desktop window, JavaScript can call Python through js_api; Python
+opens a native Windows dialog and returns the chosen path. In plain-browser mode this is
+impossible (browsers hide real paths) so keep a text-box fallback. app/desktop_api.py:
+python
+@app.on_event("startup")
+def _startup_cleanup():
+clean_temp_storage(BASE_DIR); clean_clipper_temp(BASE_DIR)     # only at
+startup, never while a job runs
+python
+{"ffmpeg": bool, "ffmpeg_path": str, "yt_dlp":
+ytdlp_updater.current_version(), "opencv": bool, "faster_whisper": bool,
+"edge_tts": bool, "demucs": bool, "disk_free_gb":
+round(shutil.disk_usage(get_download_dir()).free/1e9, 1),
+"keys": {"youtube": bool(key), "anthropic": bool(key)}, "platform":
+sys.platform, "version": "1.2.0"}
+=== Page 12 ===
+run.py: 
+ api = DesktopApi(); window = webview.create_window("ReelCraft Studio", url,
+js_api=api, ...); api.window = window. JS helper + button "Browse…" next to every path
+input (audio, video, image, lyrics):
+UNVERIFIED until tested on Windows with the installed pywebview version (check its docs for
+the exact ﬁle-dialog constant and file_types format).
+python
+class DesktopApi:
+def __init__(self):
+self.window = None
+def pick_file(self, kind: str = "media"):
+import webview
+types = {
+"audio": ("Audio (*.mp3;*.wav;*.m4a;*.flac;*.ogg)", "All files
+(*.*)"),
+"video": ("Video (*.mp4;*.mov;*.mkv;*.webm)", "All files (*.*)"),
+"image": ("Images (*.jpg;*.jpeg;*.png;*.webp)", "All files
+(*.*)"),
+"media": ("Media
+(*.mp3;*.wav;*.m4a;*.mp4;*.mov;*.mkv;*.webm;*.jpg;*.png)", "All files
+(*.*)"),
+}[kind]
+# pywebview >= 5 renamed the constant; support both
+dialog = getattr(getattr(webview, "FileDialog", None), "OPEN", None)
+or webview.OPEN_DIALOG
+res = self.window.create_file_dialog(dialog, allow_multiple=False,
+file_types=types)
+return res[0] if res else None
+js
+async function browse(kind, inputEl) {
+if (window.pywebview && window.pywebview.api) {
+const p = await window.pywebview.api.pick_file(kind);
+if (p) inputEl.value = p;
+} else {
+const p = prompt('Paste the full file path:'); if (p) inputEl.value =
+p.replace(/^"|"$/g, '');
+}
+}
+=== Page 13 ===
+PHASE C — Three channels, one app: proﬁles, folders, export pack,
+thumbnails
+C1. Channel proﬁles
+Theory. The three channels differ in niche (title style, hashtag seeds), default aspect ratio, caption
+style, legal checklist (made-for-kids, music rights) and output folder. Instead of 
+ if channel ==
+... all over the code, store these differences as DATA (a "proﬁle") and let every endpoint read the
+selected proﬁle. Adding a 4th channel later = adding one JSON object.
+app/channels.py (new):
+python
+import copy, re
+from typing import Dict, List, Optional
+from app.config import get_settings, save_settings
+NICHES = {"general", "kids", "worship", "motivation"}
+DEFAULT_CHANNELS: List[Dict] = [
+{"id": "clips",   "name": "Clips",   "niche": "general", "aspect":
+"9:16", "sub_style": "hormozi_yellow",
+"hashtag_seed": [], "made_for_kids": False, "needs_music_rights": False,
+"ai_images": False},
+{"id": "kids",    "name": "Kids",    "niche": "kids",    "aspect":
+"16:9", "sub_style": "bubbly_yellow",
+"hashtag_seed": ["nurseryrhymes", "kidssongs"], "made_for_kids": True,
+"needs_music_rights": False, "ai_images": True},
+{"id": "worship", "name": "Worship", "niche": "worship", "aspect":
+"9:16", "sub_style": "minimal_white",
+"hashtag_seed": ["worship", "faith"], "made_for_kids": False,
+"needs_music_rights": True, "ai_images": True},
+]
+_ID = re.compile(r"^[a-z0-9_-]{1,24}$")
+def list_channels() -> List[Dict]:
+saved = get_settings().get("channels") or []
+return saved if saved else copy.deepcopy(DEFAULT_CHANNELS)
+def get_channel(cid: Optional[str]) -> Dict:
+for c in list_channels():
+if c["id"] == cid:
+return c
+return list_channels()[0]
+def save_channels(items: List[Dict]) -> List[Dict]:
+clean, seen = [], set()
+=== Page 14 ===
+config.py changes:
+1. Add "channels": (list, []) to _SETTINGS_SCHEMA.
+2. In get_settings() use copy.deepcopy(v[1]) for defaults (a shared mutable default list is
+a classic bug: one caller mutates it for everyone).
+3. Per-channel folders:
+main.py:GET /api/channels -> list_channels(); POST /api/channels (body: list) ->
+save_channels. Add channel: str = "" to every request model that produces a ﬁle
+(CreateVideoRequest, CreateKidsVideoRequest, RenderClipperRequest,
+MasterWorshipRequest, TrimMediaRequest, AnalyzeClipperRequest, MetadataRequest…)
+and replace get_download_dir() with get_download_dir(req.channel) inside those
+endpoints. _safe_media_path already allows everything under the download dir, so served ﬁles
+keep working.
+Frontend: a <select id="channelSelect"> in the top bar (options from /api/channels); the
+choice is remembered with localStorage (this is the app's own page, not a sandboxed preview).
+for c in items[:10]:
+if not _ID.match(str(c.get("id", ""))) or c["id"] in seen or
+c.get("niche") not in NICHES:
+raise ValueError(f"Invalid channel: {c.get('id')!r}")
+seen.add(c["id"])
+clean.append({
+"id": c["id"], "name": str(c.get("name", c["id"]))[:40], "niche":
+c["niche"],
+"aspect": c.get("aspect") if c.get("aspect") in ("9:16", "16:9")
+else "9:16",
+"sub_style": str(c.get("sub_style", "hormozi_yellow"))[:30],
+"hashtag_seed": [str(t)[:30] for t in c.get("hashtag_seed", [])]
+[:10],
+"made_for_kids": bool(c.get("made_for_kids")),
+"needs_music_rights": bool(c.get("needs_music_rights")),
+"ai_images": bool(c.get("ai_images")),
+})
+save_settings({"channels": clean})
+return clean
+python
+def get_download_dir(channel_id: str = "") -> Path:
+base = Path(get_settings().get("download_dir") or DEFAULT_DOWNLOAD_DIR)
+if channel_id and re.fullmatch(r"[a-z0-9_-]{1,24}", channel_id):
+base = base / channel_id                      # downloads/kids/...,
+downloads/worship/...
+base.mkdir(parents=True, exist_ok=True)
+return base
+=== Page 15 ===
+Helper currentChannel() returns the id; every POST body gets channel: currentChannel().
+Switching channel also sets defaults: aspect-ratio buttons, caption style, and the niche sent to
+/api/metadata/generate (use channel.niche; merge channel.hashtag_seed into
+extra_tags).
+Acceptance: render a kids video with channel=kids -> ﬁle under
+downloads/kids/Kids_Rhymes/; metadata niche is kids; invalid channel id (../x) is ignored
+(falls back to base folder).
+C2. "Ready to post" export pack
+Theory. The last mile (renaming, copying titles, remembering the kids ﬂag) is where creators lose
+time and make mistakes. One button should produce a self-contained folder:
+app/exporter.py (new):
+downloads/<channel>/Ready_To_Post/2026-11-23_holy-holy-holy/
+video.mp4         (hard link or copy of the final render)
+thumbnail.jpg
+title.txt         (the chosen title; alternatives in post.json)
+description.txt   (YouTube description)
+hashtags.txt      (Instagram hashtags, lowercase, count <= ig limit)
+tags.txt          (YouTube tags field, <= 500 chars)
+checklist.txt     (what to tick on the platform BEFORE posting)
+post.json         (all of the above + channel + music_source + ai_used +
+created time)
+python
+import json, os, re, shutil, time
+from pathlib import Path
+from typing import Dict, List, Optional
+from app.config import get_download_dir
+from app.channels import get_channel
+MUSIC_SOURCES = {"own", "licensed", "public_domain", "none", "unknown"}
+def _slug(s: str) -> str:
+s = re.sub(r"[^\w\- ]+", "", s.lower(),
+flags=re.UNICODE).strip().replace(" ", "-")
+return (s or "post")[:50]
+def checklist(channel: Dict, music_source: str, ai_used: bool) -> List[str]:
+items = []
+if channel["made_for_kids"]:
+items.append("YouTube Studio > Audience: choose 'Yes, it's made for
+kids' (comments and some features are then disabled).")
+if channel["needs_music_rights"] and music_source in ("unknown", ""):
+=== Page 16 ===
+items.append("WARNING: music rights unknown. Copyrighted songs
+usually get Content ID claims or strikes. Use your own, licensed or public-
+domain music.")
+if ai_used:
+items.append("If the video shows realistic AI-generated
+people/places/events, tick the 'altered or synthetic content' disclosure.")
+items += ["Title <= 100 characters (about 60 show on mobile). The first 3
+hashtags appear above the title.",
+"Check the first 3 seconds: does it show the hook
+immediately?",
+"Do not upload near-identical templates daily: add something
+original (voice, commentary, new visuals)."]
+return items
+def build_pack(channel_id: str, video: str, title: str, description: str,
+ig_hashtags: List[str],
+yt_hashtags: List[str], tags_field: str, thumbnail:
+Optional[str],
+music_source: str, ai_used: bool, alternatives: List[str]) ->
+Dict:
+ch = get_channel(channel_id)
+if music_source not in MUSIC_SOURCES:
+raise ValueError("music_source must be one of: " + ",
+".join(sorted(MUSIC_SOURCES)))
+if ch["needs_music_rights"] and not music_source:
+raise ValueError("Select the music source (own / licensed /
+public_domain / unknown).")
+src = Path(video)
+if not src.exists():
+raise FileNotFoundError(video)
+folder = get_download_dir(channel_id) / "Ready_To_Post" / f"
+{time.strftime('%Y-%m-%d')}_{_slug(title)}"
+folder.mkdir(parents=True, exist_ok=True)
+dest = folder / "video.mp4"
+try:
+if dest.exists(): dest.unlink()
+os.link(src, dest)                      # hard link: no extra disk
+space (same drive)
+except OSError:
+shutil.copy2(src, dest)                 # different drive /
+filesystem without links
+if thumbnail and Path(thumbnail).exists():
+shutil.copy2(thumbnail, folder / "thumbnail.jpg")
+(folder / "title.txt").write_text(title, encoding="utf-8")
+(folder / "description.txt").write_text(description, encoding="utf-8")
+=== Page 17 ===
+Endpoint:POST /api/export/pack with ﬁelds: 
+ channel, video_path (must pass
+_safe_media_path), title, description, ig_hashtags, yt_hashtags, tags_field,
+thumbnail_path, music_source, ai_used, alternatives. Return {folder, checklist}; the
+page shows the checklist as ticks and an "Open folder" button (reuse _reveal).
+Frontend: after each render the Titles & Hashtags card gets: title radio buttons (3 options), music-
+source dropdown (required for worship), "AI images used" checkbox (default from channel),
+thumbnail preview (C3), and Export pack.
+Tests: pack created with all 8 ﬁles; worship channel + empty music_source -> 400; kids channel
+checklist contains "made for kids"; hard-link failure falls back to copy (monkeypatch os.link to
+raise).
+C3. Thumbnail generator
+Theory. On YouTube the thumbnail + title decide whether people click. Good thumbnails: sharp
+frame, face visible, high contrast, 3-5 big words, text away from the bottom-right corner
+(YouTube's duration badge). The module scores 12 evenly spaced frames: 
+ sharpness = variance
+of Laplacian (blurry frames score low), brightness sanity (reject near-black/blown-out), and a
+x1.5 bonus when OpenCV ﬁnds a face. It then extracts ONE frame with ffmpeg and draws text via
+textfile= (+ expansion=none, emoji stripped, upper-cased, max 3 lines). Tested in a prototype:
+produced 1280x720 and 1080x1920 JPEGs; falls back to sharpness-only when the OpenCV face
+model ﬁle is missing.
+app/thumbnail.py (new) — full code:
+(folder / "hashtags.txt").write_text(" ".join(ig_hashtags),
+encoding="utf-8")
+(folder / "tags.txt").write_text(tags_field, encoding="utf-8")
+cl = checklist(ch, music_source, ai_used)
+(folder / "checklist.txt").write_text("\n".join("[ ] " + c for c in cl),
+encoding="utf-8")
+meta = {"channel": channel_id, "title": title, "alternatives":
+alternatives, "music_source": music_source,
+"ai_used": ai_used, "created": time.time(), "checklist": cl}
+(folder / "post.json").write_text(json.dumps(meta, ensure_ascii=False,
+indent=2), encoding="utf-8")
+return {"folder": str(folder), "checklist": cl}
+python
+from pathlib import Path
+from typing import Optional, Tuple
+from app.config import BASE_DIR
+from app.utils.ffmpeg_utils import (filter_path, find_font, probe,
+run_ffmpeg, safe_unlink, strip_emoji,
+wrap_text, write_text_file)
+def pick_best_timestamp(video: str, samples: int = 12) -> float:
+dur = probe(video)["duration"]
+=== Page 18 ===
+fallback = round(dur * 0.30, 2)
+try:
+import cv2
+cap = cv2.VideoCapture(video)
+if not cap.isOpened():
+return fallback
+cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 
+"haarcascade_frontalface_default.xml")
+use_faces = not cascade.empty()
+best_t, best = fallback, -1.0
+for i in range(samples):
+t = dur * (i + 1) / (samples + 1)
+cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+ok, frame = cap.read()
+if not ok or frame is None:
+continue
+small = cv2.resize(frame, (640, int(640 * frame.shape[0] /
+frame.shape[1])))
+gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+light = 1.0 if 50 <= float(gray.mean()) <= 200 else 0.5
+face = 1.5 if (use_faces and len(cascade.detectMultiScale(gray,
+1.1, 5, minSize=(40, 40)))) else 1.0
+if sharp * light * face > best:
+best, best_t = sharp * light * face, t
+cap.release()
+return round(best_t, 2)
+except Exception:
+return fallback
+def make_thumbnail(video: str, text: str, out_path: Path, size: Tuple[int,
+int] = (1280, 720),
+at: Optional[float] = None) -> str:
+w, h = size
+ts = at if at is not None else pick_best_timestamp(video)
+out_path.parent.mkdir(parents=True, exist_ok=True)
+clean = strip_emoji(text).upper()
+txt = write_text_file("\n".join(wrap_text(clean, 14 if h > w else 20)
+[:3]), BASE_DIR / ".studio_temp") if clean else None
+try:
+vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:
+{h}"
+if txt:
+fs = int(h * (0.075 if h > w else 0.12))
+vf += 
+=== Page 19 ===
+(f",drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(txt
+)}':reload=0:expansion=none:"
+f"fontsize={fs}:fontcolor=white:borderw={max(4, fs // 
+10)}:bordercolor=black:line_spacing=10:"
+f"x=60:y=h-text_h-{int(h * 0.12)}")
+run_ffmpeg(["-ss", str(ts), "-i", video, "-frames:v", "1", "-vf", vf,
+"-q:v", "2", str(out_path)], what="Thumbnail")
+return str(out_path)
+finally:
+safe_unlink(txt)
+Endpoint:POST /api/thumbnail{video_path, text, size: "yt"|"cover", at?: seconds}
+-> {filepath, stream_url}. Offer 2 variants (different at and text) so the creator can pick (and
+later A/B test in YouTube's "Test & compare" if available to the channel — check Studio).
+Note: thumbnail text should be DIFFERENT from the title (it adds curiosity, it does not repeat).
+Preﬁll from the clip's hook line.
+PHASE D — Clipper channel upgrades (long video -> best Shorts/Reels)
+Existing pipeline: analyze_long_video_for_viral_clips (loudness windows) ->
+render_viral_clip (crop, hook banner, ASS captions). Theory recap: scores are percentiles of
+audio energy/dynamics/activity/opening inside THIS video; they are a ranking aid, not a
+prediction.
+D1. Loudness-normalise clip audio (one line)
+Short-form viewers hear your clip next to others at about -14 LUFS. In render_viral_clip's ﬁnal
+run_ffmpeg, before -c:a aac add "-af", "loudnorm=I=-14:TP=-1.5:LRA=11" — but ONLY if
+the source has audio (info["has_audio"] from probe()); also guard -map 0:a:0?. Single pass
+is acceptable for <= 3 minutes of speech.
+D2. End the clip on a sentence boundary
+Theory. The window length is ﬁxed (e.g. 45 s), so clips often end mid-word, which feels amateur.
+Solution: transcribe a little MORE than needed (+6 s), ﬁnd sentence ends (word ending with 
+ . ?
+! … । ) or natural pauses (>= 0.6 s between words), choose the boundary closest to the target end
+(between -4 s and +6 s), and use that as the real duration. Pure function snap_end() in
+app/utils/sync_tools.py (Appendix A, unit-tested). Edits in
+clipper/engine.py::render_viral_clip:
+1. For URL sources download duration + 7.0 instead of duration + 1.0
+(_download_target_segment_ytdlp(url, start, duration + 7.0, raw_segment)).
+2. If auto-subtitles are on and faster-whisper exists: 
+ words =
+_transcribe_words(input_file, det_start, duration + 6.0, model, temp_dir,
+notes); then duration = snap_end(words, 0.0, duration); keep only words with 
+ end
+<= duration.
+3. Use the new duration for -t and for caption timing. When there is no transcript,
+behaviour is unchanged. Tests (pure): see Appendix A test table.
+=== Page 20 ===
+D3. Word-by-word highlighted captions ("karaoke")
+Theory. In ASS subtitles a {\kNN} tag before a word means "this word takes NN centiseconds";
+libass sweeps the colour from SecondaryColour (not yet spoken) to PrimaryColour (spoken).
+Veriﬁed by rendering: yellow ﬁlls word by word. Two gotchas learned in testing: (1) a pause
+between words must be its own EMPTY tag ({\k40}) or the highlight sweeps through the
+silence; (2) never call .upper() on the ﬁnal string — it would turn \k into \K and break the tag.
+Upper-case the WORDS ﬁrst, then add tags. Edits:
+_transcribe_words: convert words with w.word.strip().upper() when the style is
+upper-case.
+ffmpeg_utils.py: add 
+ write_ass_events(path, events, width, height, font_size,
+primary_hex, secondary_hex="#FFFFFF", margin_v=330) — same header as write_ass,
+but takes events whose text already contains tags, 
+ Style: Main,...,PrimaryColour=
+<highlight>,SecondaryColour=<unsung>, and does NOT upper-case.
+render_viral_clip: if words exist -> events = karaoke_events(words, per_chunk=3)
+(Appendix A) -> write_ass_events. If no words but the user typed text -> existing
+even_cues path.
+Style names: add "karaoke_yellow" (highlight 
+ #FFE600, unsung 
+ #FFFFFF) and
+"karaoke_green" to _SUB_STYLES and to the page's caption dropdown.
+D4. Draft preview (fast 540p check before the full render)
+Add draft: bool = False to RenderClipperRequest. When true: output size 540x960 (replace
+the literal 1080/1920 in v_chain with variables 
+ OW, OH = (540, 960) if draft else (1080,
+1920); adjust blur sizes proportionally), -preset ultrafast -crf 30, limit -t to
+min(duration, 8), skip Whisper (use typed text only), no loudnorm. Page: Preview button next
+to Render; the result plays inline. Theory: on a weak laptop, a 6-second preview that renders in ~3
+s prevents wasting 60 s on a wrong crop/caption.
+D5. Hook line from the real transcript
+Use it to ﬁll the hook banner input when it is empty (the page can call /api/metadata/generate;
+with a Claude key, ask for 3 hook options instead). Keep the old template text only as a
+placeholder. Hook banner shows for the ﬁrst 3.5 s.
+D6. Source permission guard
+Add a required dropdown in the Clipper tab: 
+ Source: My own video | I have
+permission/licence | Not sure. Persist it in post.json (C2). When "Not sure": show the
+python
+def hook_from_words(words, max_chars=60):
+text = " ".join(w[2] for w in words[:30])
+first = re.split(r"(?<=[.!? ।])\s", text, maxsplit=1)[0].strip()
+if len(first) <= max_chars:
+return first
+cut = first[:max_chars].rsplit(" ", 1)[0]
+return cut + "…"
+=== Page 21 ===
+warning "Re-uploading other creators' videos can get the channel demonetised or struck" and
+disable Export pack.
+PHASE E — Kids channel upgrades
+Existing: generate_kids_scene_image, generate_kids_narrator_speech (edge-tts ﬁrst,
+Windows SAPI fallback), assemble_kids_rhyme_video. Policy context (checked in July 2026
+coverage): YouTube's "generic or repetitive content" rule targets slideshow-style, template-
+driven, mass-produced videos. Kids rhymes made as AI slideshows are exactly the risk. So E1-E8
+are about quality AND visible originality (your own voice/song/characters/learning angle). Do not
+publish many near-identical videos per day.
+E1. Same character in every scene
+Theory. An image model draws each scene from random noise. Characters stay similar only if (a)
+the character description is repeated VERBATIM in every prompt and (b) the same seed is
+reused. Neither guarantees identical faces, but it greatly reduces drift. Edits:
+generate_kids_scene_image(prompt, style_id, aspect_ratio, output_path, character:
+str = "", seed: Optional[int] = None):
+full prompt = f"{character}, {scene}, {style_suffix}" when character is set;
+add &seed={seed} to the image URL (the project's random seed is created ONCE per
+project in JS: Math.floor(Math.random()*1e9) and sent with every scene; "regenerate"
+sends seed + attempt);
+GenerateKidsSceneRequest gets character: str = "", seed: Optional[int] = None;
+the page gets a "Character description" textarea ("a small white lamb with a red scarf, big
+eyes, cartoon 3D").
+E2. Narration and pictures exactly in sync (per-line TTS)
+Theory. Today scenes are equal length and captions are spread evenly, so words and pictures drift
+apart. Better: synthesise each lyric LINE separately, MEASURE each clip's duration with ffprobe,
+then give every scene exactly the time its lines take. Timing is exact because it is measured, not
+guessed. Code (tested with tone generators standing in for TTS; the real call is
+generate_kids_narrator_speech):
+=== Page 22 ===
+Use it: change _assemble(..., durations: Optional[List[float]] = None): when given,
+scene i uses durations[i] and total = sum(durations) (audio -t total); otherwise equal
+split as before. Change assemble_kids_rhyme_video(..., durations=None, groups=None) so
+caption_for(i) uses groups[i] when provided. New endpoint 
+ POST /api/kids/synced-
+video{lines | lyrics, image_paths, aspect_ratio, music_path?, ...}: split lyrics into
+lines -> build_synced_narration -> optional music mix (E3) -> assemble with durations.
+Measured in the prototype: scene total 9.34 s vs narration ﬁle 9.38 s.
+Tests:scene_durations unit tests (Appendix A); integration with a monkeypatched
+generate_kids_narrator_speech (tone generator) asserting 
+ abs(sum(durations) -
+audio_duration) < 0.2.
+python
+# app/video_studio/engine.py
+from app.utils.sync_tools import scene_durations
+def build_synced_narration(lines, n_scenes, out_mp3: Path, gap: float = 
+0.35):
+temp = get_temp_dir(BASE_DIR); stamp = int(time.time() * 1000)
+sil = temp / f"sil_{stamp}.wav"
+run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t",
+str(gap), str(sil)], what="Silence")
+wavs, durs = [], []
+try:
+for i, line in enumerate(lines):
+mp3 = temp / f"line_{stamp}_{i}.mp3"
+generate_kids_narrator_speech(line, mp3)
+wav = temp / f"line_{stamp}_{i}.wav"
+run_ffmpeg(["-i", str(mp3), "-ar", "44100", "-ac", "1",
+str(wav)], what="Normalise line")  # all parts identical format
+safe_unlink(mp3)
+wavs.append(wav); durs.append(probe_duration(str(wav)))
+lst = temp / f"list_{stamp}.txt"
+lst.write_text("".join(f"file '{w.resolve().as_posix()}'\nfile
+'{sil.resolve().as_posix()}'\n" for w in wavs), encoding="utf-8")
+run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(lst), "-ar",
+"44100", "-ac", "1", "-b:a", "192k", str(out_mp3)],
+what="Join narration")
+safe_unlink(lst)
+finally:
+safe_unlink(sil, *wavs)
+scene_durs, groups = scene_durations(durs, n_scenes, gap)
+return str(out_mp3), scene_durs, groups
+=== Page 23 ===
+E3. Background music under the voice (ducking)
+Theory. "Sidechain compression": the voice is the KEY signal; whenever it is loud the compressor
+lowers the music, then releases it (music rises again in pauses). Measured in the prototype: music
+-31 dB in pauses, -53 dB while the voice speaks. ffmpeg input order matters: sidechaincompress=
+takes (signal to compress, key).
+The page: optional "Background music" path input with Browse (B4) and a licence note (own /
+royalty-free only).
+E4. Soft scene transitions (cheap)
+In _render_image_clip append to the -vf chain: 
+ fade=t=in:st=0:d=0.3,fade=t=out:st=
+{duration-0.3:.2f}:d=0.3 (before format=yuv420p). Clips stay uniform, so the ﬁnal concat
+remains a fast stream copy. (Fade through black; a true crossfade needs xfade and a re-encode of
+the whole video — only add if users ask.)
+E5. "Repeat N times" compilation videos
+Tested: 6 s clip x3 -> 18.0 s, no re-encode. Endpoint 
+ POST /api/video/repeat {filepath,
+minutes}; ensure_disk(..., need_gb=3). Caution (policy): very repetitive long videos are the
+python
+def mix_voice_music(voice: str, music: str, out_mp3: str, music_gain: float =
+0.35):
+dur = probe_duration(voice)
+run_ffmpeg([
+"-i", voice, "-stream_loop", "-1", "-i", music,
+"-filter_complex",
+f"[0:a]asplit[vsc][vmix];[1:a]volume={music_gain}[m];"
+"[m]
+[vsc]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[duck];"
+"[vmix]
+[duck]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[o]",
+"-map", "[o]", "-t", f"{dur + 0.5:.2f}", "-b:a", "192k", out_mp3,
+], what="Mix voice + music", expected=dur)
+return out_mp3
+python
+def repeat_video(src: str, target_minutes: float, out: str):
+length = probe_duration(src)
+n = max(1, math.ceil(target_minutes * 60 / length))
+run_ffmpeg(["-stream_loop", str(n - 1), "-i", src, "-c", "copy", "-
+movflags", "+faststart", out],
+what="Repeat video", expected=length * n)
+return out
+=== Page 24 ===
+pattern YouTube warns about. Use it for ONE ﬂagship compilation, not every upload, and vary the
+content.
+E6. Hindi / English narrator
+In generate_kids_narrator_speech(text, out, lang="en"): 
+ VOICES = {"en": "en-US-
+AnaNeural", "hi": "hi-IN-SwaraNeural"}. UNVERIFIED voice names: run 
+ edge-tts --
+list-voices and pick the exact ShortName values. Page: language dropdown; captions font must
+support Devanagari (add a Hindi-capable font check in find_font(); Windows has "Nirmala
+UI"; set REELCRAFT_FONT accordingly and use Fontname in ASS).
+E7. Child-safety guard for prompts (app/safety.py)
+The image service has no moderation. Block risky words BEFORE calling it and always append a
+safe suffix:
+Call it in /api/kids/generate-scene (400 on ValueError). Also: the Render button stays
+disabled until the user ticks "I reviewed every scene image" (human review is part of responsible
+kids content).
+E8. Regenerate / replace / reorder a single scene
+Each scene card gets: Regenerate (same prompt, seed+attempt), Upload own image (existing
+custom-image path box + Browse), Move left/right, Delete. Keep the previous image path in
+memory so Undo works. Scene images live in .studio_temp (cleaned at startup!) — see G1: when
+a project is saved, copy them into the project folder.
+PHASE F — Worship channel upgrades
+Policy context (read before building): (1) most worship songs are copyrighted — a remaster/lyric
+video of someone else's song is likely to receive Content ID claims; church licences (e.g. CCLI)
+generally do NOT cover monetised YouTube channels — the UI must make the creator state the
+music source (C2). (2) AI "photos of Jesus" are inconsistent and can be sensitive; default to non-
+ﬁgural backgrounds and support the creator's own footage. (3) Slideshow + generic music = the
+python
+import re
+BLOCK =
+re.compile(r"\b(blood|gore|kill|murder|weapon|gun|knife|sex|nude|naked|drug|a
+lcohol|beer|cigarette|horror|scary|"
+r"demon|corpse|suicide|violence)\b", re.I)
+SAFE_SUFFIX = ", child-friendly, bright cheerful colors, friendly smiling
+characters, no text, no logos"
+def check_kids_prompt(p: str) -> str:
+m = BLOCK.search(p)
+if m:
+raise ValueError(f"The word '{m.group(0)}' is not allowed in kids
+content.")
+return p.strip() + SAFE_SUFFIX
+=== Page 25 ===
+"generic/repetitive content" pattern; the creator's own voice/arrangement/prayer/devotional text
+is the originality.
+F1. Music-source gate (mandatory)
+Worship tab: required dropdown 
+ Music source: My own | Licensed (I have the licence) |
+Public domain | Unknown. unknown is allowed but prints the red warning and is recorded in
+post.json/checklist.txt (C2). The same dropdown feeds build_pack(music_source=...).
+F2. Scripture overlay (fade in / out per scene)
+Theory. drawtext supports an alpha expression that can be a function of time t, so one ﬁlter
+produces a smooth fade-in/hold/fade-out without extra passes. The verse text must come from a
+public-domain translation (KJV, WEB). Copyrighted translations (NIV, ESV, NLT, many Hindi
+Bibles) need a licence. The agent must NOT invent or recall verse text. The channel owner
+supplies app/data/verses.json:
+Filter (validated):
+Wire-in: generalise the kids caption code: 
+ _render_image_clip(...,
+subtitle_filter=overlay_filter(...)) already accepts a ﬁlter string; add per-scene
+overlay_text to CreateVideoRequest (overlays: List[str] = [], index = scene); write
+each text with write_text_file (wrap 30 chars, strip_emoji) and delete it in finally. UI: per
+scene a "Verse / text" box + dropdown that ﬁlls from verses.json (GET /api/worship/verses).
+Darken for legibility: add eq=brightness=-0.08 to the worship look when an overlay is present,
+or draw a translucent box: box=1:boxcolor=black@0.35:boxborderw=24.
+F3. Tap-to-sync lyric video
+Theory. Speech recognition is poor on singing, so don't try to auto-align. Instead the creator
+listens once and presses a key at the start of each line ("tap sync"), which records
+audio.currentTime. That gives exact times, saved as LRC ([mm:ss.xx]text). Lines become
+json
+{"ps23_1": {"ref": "Psalm 23:1 (KJV)", "text": "<verse text pasted by the
+owner from a public-domain source>"}}
+python
+def overlay_filter(text_file, duration, fontsize=56, y="(h-text_h)/2",
+fade=0.6):
+alpha = f"if(lt(t,{fade}),t/{fade},if(gt(t,{duration - fade:.2f}),
+({duration:.2f}-t)/{fade},1))"
+return
+(f"drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(text
+_file)}':reload=0:expansion=none:"
+f"fontsize=
+{fontsize}:fontcolor=white:borderw=3:bordercolor=black@0.7:line_spacing=14:"
+f"x=(w-text_w)/2:y={y}:alpha='{alpha}'")
+=== Page 26 ===
+ASS events with a 250 ms fade ({\fad(250,250)}) and are burned in with one extra encode.
+app/worship/lyrics.py (tested):
+Burn step (worship/lyrics.py):
+python
+import re
+from typing import Dict, List, Tuple
+_LRC = re.compile(r"^\[(\d+):(\d+(?:\.\d+)?)\](.*)$")
+def parse_lrc(text: str) -> List[Dict]:
+out = []
+for ln in text.splitlines():
+m = _LRC.match(ln.strip())
+if m and m.group(3).strip():
+out.append({"t": round(int(m.group(1)) * 60 + float(m.group(2)),
+2), "text": m.group(3).strip()})
+return sorted(out, key=lambda x: x["t"])
+def to_lrc(timed: List[Dict]) -> str:
+return "\n".join(f"[{int(l['t'] // 60):02d}:{l['t'] % 60:05.2f}]
+{l['text']}" for l in timed)
+def to_events(timed: List[Dict], total: float, min_show: float = 1.2, tail:
+float = 4.0, wrap: int = 28):
+from app.utils.ffmpeg_utils import strip_emoji, wrap_text
+ev = []
+for i, ln in enumerate(timed):
+start = float(ln["t"])
+end = float(timed[i + 1]["t"]) if i + 1 < len(timed) else min(total,
+start + tail)
+end = max(end, start + min_show)
+txt = r"\N".join(wrap_text(strip_emoji(ln["text"]), wrap))
+ev.append((start, min(end, total), r"{\fad(250,250)}" + txt))
+return ev
+=== Page 27 ===
+(write_ass_events is deﬁned in D3; cwd=temp + relative ﬁlename avoids Windows path
+escaping of subtitles=.)
+Endpoint:POST /api/worship/lyric-video
+{channel, image_paths, audio_path,
+aspect_ratio, audio_start_time, audio_end_time, lyrics_timed:[{t,text}], overlays?}
+-> job: assemble_music_video(...) -> burn_lyrics(...) (progress spans 0-70 / 70-100).
+Times in lyrics_timed are relative to the SONG; when audio_start_time > 0 subtract it (
+t -
+audio_start_time) and drop lines outside the window.
+Frontend (tap sync):<audio controls>, a textarea with one lyric per line, and a Mark line
+button (also Space). Pressing it stores {t: audio.currentTime, text: lines[i]} and advances
+i; list shows times with ±0.1 s nudge buttons and "Re-mark". Export .lrc button downloads
+to_lrc text (also reusable by karaoke players).
+Tests: parse/serialise round-trip; to_events last line max 4 s; a line shorter than 1.2 s is extended;
+end never exceeds total.
+F4. "Best 30 seconds" for Shorts (auto-chorus)
+Reuse the clipper's audio-energy analysis on the SONG: loudest sustained sections are usually
+the chorus. Tested on a synthetic ﬁle: found 59-89 s for a true loud part at 60-90 s.
+python
+def burn_lyrics(video_in: str, events, out: str, width: int, height: int):
+temp = get_temp_dir(BASE_DIR); ass = temp / 
+f"lyr_{int(time.time()*1000)}.ass"
+write_ass_events(ass, events, width, height, font_size=int(height * 
+0.045), primary_hex="#FFFFFF", margin_v=int(height * 0.12))
+dur = probe_duration(video_in)
+try:
+run_ffmpeg(["-i", video_in, "-vf", f"subtitles={ass.name}", "-c:v",
+"libx264", "-preset", "veryfast",
+"-crf", "20", "-c:a", "copy", "-movflags", "+faststart",
+out], what="Burn lyrics", cwd=temp, expected=dur)
+finally:
+safe_unlink(ass)
+python
+from app.clipper.engine import _loudness_per_second, _score_windows,
+_pick_windows
+def suggest_sections(audio: str, length: int = 30, count: int = 3):
+lv = _loudness_per_second(audio)
+if len(lv) < length + 5:
+return []
+rows = _score_windows(lv, length)
+picks = _pick_windows(rows, lv, length, count)
+return [{"start": p["start"], "end": p["start"] + length, "score":
+round(p["score"], 2)} for p in picks]
+=== Page 28 ===
+Endpoint GET /api/audio/suggest-sections?path=&length=30 (path through
+_safe_media_path/_resolve_audio). UI: button "Suggest best 30 s" next to the start/end ﬁelds -
+> chips "00:59-01:29" that ﬁll audio_start_time/audio_end_time. Label honestly: "Loudest
+sustained sections (often the chorus)".
+F5. Long prayer / ambient version (seamless loop)
+Theory. Long (30-60 min) prayer/ambient videos are a common worship format. Crossfading the
+end of the track into its own start hides the seam. Doubling is efficient: A + A (crossfade c) has
+length 2L - c; repeat until >= target; then trim and fade out the last 3-4 s. Lossless FLAC temp
+ﬁles keep quality and are smaller than WAV. Tested: 10 s + 10 s with 1.5 s crossfade = 18.5 s; 65 s
+target in 1.2 s of processing.
+Video: loop the (short) slideshow without re-encoding and swap in the long audio (tested: 65.07 s
+output):
+python
+def extend_audio(src: str, target: float, out: str, crossfade: float = 3.0) -
+> str:
+temp = get_temp_dir(BASE_DIR); stamp = int(time.time() * 1000)
+length = probe_duration(src); cur = temp / f"loop_{stamp}_0.flac"
+run_ffmpeg(["-i", src, "-vn", "-c:a", "flac", str(cur)], what="Prepare
+loop")
+k = 0
+try:
+while length < target + crossfade:
+nxt = temp / f"loop_{stamp}_{k + 1}.flac"
+run_ffmpeg(["-i", str(cur), "-i", str(cur), "-filter_complex",
+f"[0:a][1:a]acrossfade=d=
+{crossfade}:c1=tri:c2=tri[o]", "-map", "[o]", "-c:a", "flac", str(nxt)],
+what="Extend loop")
+safe_unlink(cur); cur = nxt; length = 2 * length - crossfade; k
++= 1
+run_ffmpeg(["-i", str(cur), "-t", str(target), "-af",
+f"afade=t=out:st={target - 4}:d=4", "-b:a", "192k", out],
+what="Finish loop", expected=target)
+finally:
+safe_unlink(cur)
+return out
+=== Page 29 ===
+ensure_disk(..., need_gb=6) ﬁrst (1 h stereo FLAC temp ~ 0.4 GB, output ~ 0.1-0.2 GB per
+hour at 192 kbps plus the video). Cap target at 3 h. Endpoint 
+ POST /api/worship/long-loop
+{audio_path, minutes, slideshow_path?} as a job. Policy note: a 1-hour loop of one slide is
+"repetitive"; add a few distinct scenes + verse overlays (F2) and your own prayer/description text.
+F6. Safer, more original visuals
+Add a Background presets dropdown (non-ﬁgural, no people, no text), e.g.: "soft golden
+light rays through clouds, heavenly, peaceful, no people, no text", "calm sunrise over a still
+lake, warm colours", "warm candle glow, bokeh, dark background", "colourful stained-glass
+window pattern, no faces", "starry night sky with gentle clouds", "green hills at dawn with
+mist".
+Prominent Use my own photos / footage (the builder already accepts image paths; add
+video-clip scenes later).
+Show the AI-disclosure reminder (checkbox ai_used in C2) when generated images are
+present.
+F7. Credits block in descriptions
+Add credits (textarea) to the export pack: song title, composer/artist, source, licence, scripture
+reference/translation. It is appended to description.txt under a "Credits" heading. This
+protects the creator and adds original, useful text to the description.
+PHASE G — Projects and a results tracker
+G1. Save / open projects
+Theory. Scene images are generated into .studio_temp, which is deleted at startup (B2).
+Without saving, closing the app loses all work and the user must regenerate (and pay time) again.
+A project = one JSON ﬁle + an assets/ folder next to the outputs; saving copies temp assets into
+it and rewrites the paths. app/projects.py:
+python
+run_ffmpeg(["-stream_loop", "-1", "-i", slideshow, "-i", long_audio, "-map",
+"0:v:0", "-map", "1:a:0",
+"-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", str(target),
+"-movflags", "+faststart", out],
+what="Long video", expected=target)
+python
+import json, os, shutil, time, uuid
+from pathlib import Path
+from typing import Dict, List
+from app.config import BASE_DIR, DATA_DIR, get_download_dir
+PROJECTS = DATA_DIR / "projects"; PROJECTS.mkdir(parents=True, exist_ok=True)
+TEMP = (BASE_DIR / ".studio_temp").resolve()
+=== Page 30 ===
+def _persist_assets(paths: List[str], assets: Path) -> List[str]:
+assets.mkdir(parents=True, exist_ok=True); out = []
+for p in paths:
+src = Path(p).resolve()
+if TEMP in src.parents and src.exists():              # only copy
+things that live in temp
+dst = assets / src.name
+shutil.copy2(src, dst); out.append(str(dst))
+else:
+out.append(str(src))
+return out
+def save_project(proj: Dict) -> Dict:
+pid = proj.get("id") or uuid.uuid4().hex[:10]
+channel = proj.get("channel", "")
+folder = get_download_dir(channel) / "Projects" / pid
+state = proj.get("state", {})
+if "images" in state:
+state["images"] = _persist_assets(state["images"], folder / "assets")
+data = {"id": pid, "type": proj.get("type", "kids"), "channel": channel,
+"name": str(proj.get("name", "Untitled"))[:80],
+"seed": proj.get("seed"), "state": state, "updated": time.time(),
+"created": proj.get("created", time.time())}
+tmp = PROJECTS / f"{pid}.json.tmp"
+tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+encoding="utf-8")
+os.replace(tmp, PROJECTS / f"{pid}.json")                  # atomic
+return data
+def list_projects(channel: str = "") -> List[Dict]:
+items = []
+for f in PROJECTS.glob("*.json"):
+try:
+d = json.loads(f.read_text(encoding="utf-8"))
+if not channel or d.get("channel") == channel:
+items.append({k: d[k] for k in ("id", "type", "channel",
+"name", "updated")})
+except Exception:
+pass
+return sorted(items, key=lambda x: x["updated"], reverse=True)
+def load_project(pid: str) -> Dict:
+d = json.loads((PROJECTS / f"{pid}.json").read_text(encoding="utf-8"))
+# validate pid with ^[a-f0-9]{10}$ in the route
+=== Page 31 ===
+Routes: GET /api/projects?channel=, POST /api/projects (save), 
+ GET
+/api/projects/{pid} (regex-validate pid), DELETE /api/projects/{pid}. State per type: kids
+= {images[], prompts[], character, lyrics, motion, caption_style, music_path};
+worship = {images[], overlays[], timed_lyrics[], audio_path, start, end}; clipper =
+{source, clips[], chosen_clip, hook, caption_text}. UI: Save and Open buttons per
+studio, autosave every 30 s to an "autosave" project when the state changed, and a "missing ﬁles"
+warning on open.
+G2. Posted-content tracker (learn what works for YOU)
+Theory. Nobody can predict virality. The reliable way is a feedback loop: record what you posted
+(hook type, title, length, hashtags, time) and the results a week later, then look at averages. With
+fewer than ~10 posts per channel the averages are noise — show a "not enough data" notice.
+app/tracker.py: a JSON list in DATA_DIR/posts.json (same lock + atomic write pattern as
+config.py). Record:
+Endpoints: GET/POST /api/posts, PUT /api/posts/{id}, DELETE, and 
+ GET
+/api/posts/summary?channel= returning, per group (hook_type, duration bucket 
+ <=20/21-
+40/41-60/>60, posting hour bucket), {count, avg_views_7d, median_views_7d} — use the
+MEDIAN as headline (one viral post would otherwise distort the mean). UI: table with inline
+editing, "Add result" button, and top-5 / bottom-5 posts. Export-pack (C2) creates the tracker row
+automatically (status "draft").
+PHASE H — QA, performance and release
+H1. Automated tests to add (all offline, temp folder, ffmpeg only)
+Area Test
+A eslint no-undef = 0 errors; /api/settings never returns a key; ig_hashtag_limit clamps
+to 1-30
+B1 job runs, progress monotonic, queued -> running, cancel < 1 s, no ffmpeg left
+B2 ensure_disk raises with a huge need_gb; startup cleanup removes stale temp ﬁles
+d["missing"] = [p for p in d.get("state", {}).get("images", []) if not
+Path(p).exists()]
+return d
+json
+{"id": "...", "channel": "kids", "platform": "youtube|instagram", "title":
+"...", "hook_type": "question|claim|story|none",
+"duration_s": 42, "hashtags": ["#..."], "posted_at": "2026-11-23T18:00",
+"url": "...",
+"views_24h": null, "views_7d": null, "likes": null, "comments": null,
+"retention_pct": null, "notes": ""}
+=== Page 32 ===
+Area Test
+C1 channel CRUD; invalid id rejected; per-channel folder created; unknown channel falls back
+safely
+C2 pack has 8 ﬁles; worship + empty source -> 400; kids checklist mentions "made for kids"; hard-
+link fallback
+C3 thumbnail dimensions for both sizes; text with %, : and emoji does not break ffmpeg
+D2 snap_end unit tests (Appendix A)
+D3 karaoke events unit tests; render with karaoke ASS returns rc 0
+E2 scene_durations unit tests; synced narration with tone-generator TTS: 
+ abs(sum(durs) -
+audio_len) < 0.2
+E3 ducked music level during voice at least 15 dB below the level in pauses (volumedetect)
+E5 repeat_video duration within 0.3 s of target multiples
+F3 LRC round-trip; events never exceed total
+F4 suggest_sections on a ﬁle with a known loud block returns a window overlapping it
+F5 extend_audio output within 0.2 s of target
+G1 save then load; temp images copied to assets; missing-ﬁle report
+G2 summary uses median; < 10 posts -> enough_data: false
+H2. Performance budget (measured on the reference sandbox; re-measure on the real
+laptop)
+Python server ~56 MB; ffmpeg render peak ~240 MB (1080x1920). Whisper base int8
+~300 MB while transcribing, freed afterwards. Total < 1 GB even during a clip render with
+captions.
+Targets on a 4-core laptop: 10 s 1080x1920 clip with blur background <= 15 s; 3-scene
+slideshow (30 s) <= 40 s; mastering a 4-minute song <= 30 s; draft preview <= 5 s.
+If the machine is slower: add Settings -> "Quality: Draft / Normal / High" mapping to x264
+ultrafast / veryfast / medium and output 720p vs 1080p.
+H3. Manual test script (Windows, real services) — mark each UNVERIFIED until done
+1. Fresh VM: install exe, launch, open System status (B3): everything green except optional
+items.
+2. Paste a normal YouTube URL: probe, download MP4 and MP3; try a URL with &list=
+(must download ONE video).
+=== Page 33 ===
+3. Clipper with a local 10-minute video: analyse, preview (D4), render with karaoke captions,
+check crop on 720p / 1080p / vertical sources.
+4. Kids: 8-line rhyme -> scenes (same character) -> synced narration -> music ducking ->
+export pack; play the result; captions match voice.
+5. Worship: song -> best 30 s -> lyric video via tap-sync -> scripture overlay -> export pack
+with music source recorded.
+6. Cancel a render mid-way; conﬁrm Task Manager shows no ffmpeg.exe left.
+7. Disconnect internet: offline features (mastering, trimming, offline titles, rendering) still
+work; online ones show clear messages.
+8. Update yt-dlp from Settings; restart; version changes.
+H4. Release checklist
+Version bump (app/main.py and /api/health), README rewritten from this spec
+(honest feature table), FIXES/CHANGELOG updated.
+python test_all_features.py all green; pyflakes; eslint no-undef; 
+ node --check
+app.js.
+Clean clone -> pip install -r requirements.txt -> run -> works.
+python build_exe.py on Windows; test on a machine without Python; scan with Windows
+Defender; consider code signing (unsigned PyInstaller apps often trigger SmartScreen).
+Ship FFmpeg only with its licence text + source link (gyan.dev builds are GPL).
+Ship NOTICE listing third-party licences (yt-dlp: Unlicense; FFmpeg: GPL/LGPL; OpenCV:
+Apache-2.0; faster-whisper: MIT; pywebview: BSD; edge-tts: LGPL-3.0 — check each).
+H5. Suggested order and effort
+1. Phase A (1 day) -> 2. B1-B3 (1-2 days) -> 3. C1-C3 (2 days) -> 4. D1-D5 (2 days) -> 5. E1-E4, E7
+(2 days) -> 6. F1-F4 (2 days) -> 7. B4, G1-G2 (2 days) -> 8. E5-E6, E8, F5-F7, D6 (2 days) -> 9. H
+(1-2 days). Ship after step 5 if needed; everything later is an upgrade.
+APPENDIX A — app/utils/sync_tools.py (complete, tested)
+python
+"""Timing helpers shared by clipper / kids / worship.  Pure functions -> easy
+to unit-test (no ffmpeg needed)."""
+from typing import List, Sequence, Tuple
+Word = Tuple[float, float, str]          # (start_s, end_s, text)
+def snap_end(words: Sequence[Word], start: float, target_dur: float,
+max_extend: float = 6.0, max_shrink: float = 4.0, min_gap: float
+= 0.6) -> float:
+"""Clip DURATION whose end falls on a sentence end / natural pause, close
+to target_dur."""
+target_end = start + target_dur
+bounds: List[float] = []
+=== Page 34 ===
+for i, (s, e, t) in enumerate(words):
+nxt = words[i + 1][0] if i + 1 < len(words) else None
+if t.rstrip().endswith((".", "?", "!", " । ", "…")) or (nxt is not None
+and nxt - e >= min_gap):
+bounds.append(e)
+cands = [b for b in bounds if target_end - max_shrink <= b <= target_end
++ max_extend and b > start + 3]
+if not cands:
+return target_dur
+best = min(cands, key=lambda b: abs(b - target_end))
+return round(best - start + 0.15, 2)          # +0.15 s tail so the last
+syllable is not clipped
+def karaoke_events(words: Sequence[Word], per_chunk: int = 3) ->
+List[Tuple[float, float, str]]:
+"""Group words into short lines; text carries ASS \\k tags so the spoken
+word is highlighted."""
+events = []
+for i in range(0, len(words), per_chunk):
+grp = words[i:i + per_chunk]
+t0, t1 = grp[0][0], grp[-1][1] + 0.12
+text, cursor = "", t0
+for s, e, txt in grp:
+if s - cursor > 0.02:                              # pause: empty
+\k so the highlight WAITS
+text += "{\\k%d}" % round((s - cursor) * 100)
+text += "{\\k%d}%s " % (max(1, round((e - s) * 100)), txt)
+cursor = e
+events.append((t0, t1, text.strip()))
+for k in range(len(events) - 1):                          # never overlap
+the next line
+s, e, t = events[k]
+events[k] = (s, min(e, events[k + 1][0]), t)
+return events
+def scene_durations(line_durs: Sequence[float], n_scenes: int, gap: float = 
+0.35) -> Tuple[List[float], List[List[int]]]:
+"""Kids sync: spread lyric lines over scenes; a scene lasts as long as
+its lines (+ gap)."""
+L, n = len(line_durs), max(1, n_scenes)
+groups: List[List[int]] = []
+for i in range(n):
+a = i * L // n
+b = max((i + 1) * L // n, a + 1)
+groups.append(list(range(a, min(b, L))))
+=== Page 35 ===
+Unit tests (values produced by the tested implementation):
+durs = [sum(line_durs[j] + gap for j in g) for g in groups]
+return durs, groups
+python
+W = [(0.0,0.4,"So"),(0.5,0.9,"today"),(1.0,1.6,"we"),(1.7,2.5,"talk."),
+(3.4,3.8,"Money"),(3.9,4.4,"is"),
+(4.5,5.2,"energy"),(5.3,6.0,"and"),(6.1,6.9,"it"),(7.0,7.8,"moves."),
+(8.6,9.0,"Next"),(9.1,9.5,"point")]
+assert snap_end(W, 0.0, 7.0) == 7.95            # sentence end at 7.8 s +
+0.15
+assert snap_end(W[:3], 0.0, 10.0) == 10.0       # no boundary in range ->
+unchanged
+K = [(0.0,0.4,"SO"),(0.5,0.9,"TODAY"),(1.0,1.6,"WE"),(1.7,2.5,"TALK."),
+(3.4,3.8,"MONEY"),(3.9,4.4,"IS")]
+ev = karaoke_events(K, 3)
+assert ev[0][2] == "{\\k40}SO {\\k10}{\\k40}TODAY {\\k10}{\\k60}WE"
+assert ev[1][2] == "{\\k80}TALK. {\\k90}{\\k40}MONEY {\\k10}{\\k50}IS"      #
+{\k90}: the 0.9 s pause is its own empty tag
+d, g = scene_durations([2.1,1.8,2.4,2.0,1.9,2.2,2.3,1.7], 3)
+assert [round(x, 2) for x in d] == [4.6, 7.35, 7.25] and g == [[0,1],[2,3,4],
+[5,6,7]]
+d, g = scene_durations([2.0, 2.5], 4)                                       #
+fewer lines than scenes
+assert [round(x, 2) for x in d] == [2.35, 2.35, 2.85, 2.85] and g == [[0],
+[0],[1],[1]]
+=== Page 36 ===
+APPENDIX B — Veriﬁed ffmpeg recipes (ffmpeg 6.1)
+Purpose Recipe Result observed
+Crop 9:16 from
+ANY source
+crop=trunc(ih*9/16/2)*2:ih:(iw-trunc(ih*9/16/2)*2)/
+2:0,scale=1080:1920
+works for 720p; hard-
+coded
+crop=608:1080 fails
+Cheap blur
+background
+[a]scale=270:480:force_original_aspect_ratio=
+increase,crop=270:480,boxblur=8:2,scale=1080:1920
+8.5 s vs 19.7 s for full-
+size boxblur
+Camera
+motion for
+whole scene
+zoompan=z='1+0.15*on/N' (N = frames) still moving at 11 s
+(old formula froze
+after ~3 s)
+Safe text drawtext=...:textfile=F:reload=0:expansion=none no breakage with 
+ %
+: , ; [ ] \
+Karaoke ASS {\k60}word + Secondary = unsung, Primary = sung veriﬁed frames
+Ducking
+ [m][vsc]sidechaincompress=
+threshold=0.02:ratio=10:attack=20:release=400
+music -31 dB (pause)
+vs -53 dB (voice)
+Seamless loop acrossfade=d=C:c1=tri:c2=tri on A + A length = 2L - C
+Repeat video -stream_loop N-1 -i v.mp4 -c copy exact multiples, no
+re-encode
+Fade text alpha='if(lt(t,F),t/F,if(gt(t,D-F),(D-t)/F,1))' works
+Two-pass
+loudness
+measure with print_format=json, then 
+ measured_*=...
+:linear=true
+-14.1 LUFS, 44.1 kHz
+stereo
+Convolution
+reverb
+afir=gtype=4 (wet only), then volume=-35dB, amix with
+dry
+real 4.5 s tail; dry=0
+returns silence in 6.x
+— mix manually
+APPENDIX C — Platform limits and policy notes (verify on the platforms; they
+change)
+YouTube: title <= 100 chars (about 60 visible on mobile); the ﬁrst 3 hashtags appear above
+the title; more than 15 hashtags can cause YouTube to ignore them all; "tags" ﬁeld <= 500
+chars; Shorts length limit has been raised in the past — check current. Policies to respect:
+"generic or repetitive content" monetisation rule (clariﬁed July 2026), "made for kids"
+setting, disclosure of realistic altered/synthetic content, Content ID for music.
+Instagram: caption <= 2,200 chars; only the ﬁrst ~125 chars show before "more". Hashtag
+limit: reports say Instagram announced a limit of 5 per post in December 2025, but some
+=== Page 37 ===
+sources still quote 30 — keep it a setting (ig_hashtag_limit, default 5).
+Reposting other creators' videos is a copyright and monetisation risk; use the Trend Radar
+for ideas, not for re-uploading.
+APPENDIX D — What was NOT veriﬁed (treat as UNVERIFIED until you test
+on Windows)
+Real YouTube/Instagram downloads; Pollinations and edge-tts availability and Hindi voice
+names; faster-whisper on real speech and Hindi; the OpenCV face model on Windows;
+pywebview ﬁle dialog constants for the installed version; WebView2 window; the PyInstaller
+build with the yt-dlp zip; the live YouTube Data API and Claude API calls; Whisper model
+download size/time on ﬁrst run.
+APPENDIX E — Kick-off prompt to paste into the coding agent
+You are working in the folder "YT developer" (FastAPI + vanilla JS app,
+ffmpeg-based). Read ReelCraft_Implementation_Spec.md fully.
+Rules: section 0 is mandatory. Work phase by phase in the order given. After
+EACH task: run python test_all_features.py,
+pyflakes, node --check on app.js, commit with the task id. Add the tests
+listed in H1 for every feature you build.
+Do not invent Bible verse text; do not add features not in the spec without
+asking. Start now with Phase A (A1-A7),
+then report: what changed, test results, and anything marked UNVERIFIED.

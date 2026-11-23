@@ -2387,4 +2387,247 @@ document.addEventListener('DOMContentLoaded', () => {
       return null;
     }
   }
+
+  // --- CHANNELS & PROFILES ---
+  const channelSelect = document.getElementById('channelSelect');
+
+  function currentChannel() {
+    return channelSelect ? (channelSelect.value || 'clips') : 'clips';
+  }
+
+  async function loadChannels() {
+    if (!channelSelect) return;
+    try {
+      const resp = await fetch('/api/channels');
+      if (!resp.ok) return;
+      const channels = await resp.json();
+      channelSelect.replaceChildren();
+      channels.forEach(ch => {
+        const opt = document.createElement('option');
+        opt.value = ch.id;
+        opt.textContent = `Channel: ${ch.name || ch.id}`;
+        channelSelect.appendChild(opt);
+      });
+      const saved = localStorage.getItem('reelcraft_channel');
+      if (saved && channels.some(c => c.id === saved)) {
+        channelSelect.value = saved;
+      }
+    } catch (e) {
+      console.warn("Failed to load channels:", e);
+    }
+  }
+
+  if (channelSelect) {
+    channelSelect.addEventListener('change', () => {
+      localStorage.setItem('reelcraft_channel', channelSelect.value);
+    });
+    loadChannels();
+  }
+
+  // --- NATIVE FILE BROWSE HELPER ---
+  window.browse = async function(kind, inputEl) {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.pick_file) {
+      try {
+        const p = await window.pywebview.api.pick_file(kind);
+        if (p && inputEl) inputEl.value = p;
+        return;
+      } catch (e) {
+        console.warn("pywebview pick_file error:", e);
+      }
+    }
+    const p = prompt('Paste the full file path:');
+    if (p && inputEl) inputEl.value = p.replace(/^"|"$/g, '');
+  };
+
+  // --- SYSTEM DIAGNOSTICS MODAL ---
+  const modalDiagnostics = document.getElementById('modalDiagnostics');
+  const btnSystemStatus = document.getElementById('btnSystemStatus');
+  const btnCloseDiagnostics = document.getElementById('btnCloseDiagnostics');
+  const btnOkDiagnostics = document.getElementById('btnOkDiagnostics');
+  const btnCopyDiagnostics = document.getElementById('btnCopyDiagnostics');
+  const diagnosticsList = document.getElementById('diagnosticsList');
+
+  let latestHealthData = null;
+
+  async function checkSystemHealth(autoOpenIfBroken = false) {
+    try {
+      const resp = await fetch('/api/health');
+      if (!resp.ok) return;
+      latestHealthData = await resp.json();
+      if (autoOpenIfBroken && latestHealthData.ffmpeg === false) {
+        openDiagnosticsModal();
+      }
+    } catch (e) {
+      console.warn("Health check error:", e);
+    }
+  }
+
+  function renderDiagnosticsItem(name, ok, fixText, detail = '') {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: var(--bg-canvas); border-radius: 6px; font-size: 11px;';
+    
+    const top = document.createElement('div');
+    top.style.cssText = 'display: flex; justify-content: space-between; align-items: center;';
+    
+    const label = document.createElement('span');
+    label.style.fontWeight = '600';
+    label.style.color = 'var(--text-primary)';
+    label.textContent = name;
+    
+    const badge = document.createElement('span');
+    badge.style.fontWeight = '700';
+    badge.style.padding = '2px 6px';
+    badge.style.borderRadius = '4px';
+    badge.style.fontSize = '10px';
+    
+    if (ok) {
+      badge.textContent = detail ? `✓ ${detail}` : '✓ OK';
+      badge.style.background = 'rgba(34, 197, 94, 0.15)';
+      badge.style.color = '#22c55e';
+    } else {
+      badge.textContent = detail ? `✗ ${detail}` : '✗ MISSING';
+      badge.style.background = 'rgba(239, 68, 68, 0.15)';
+      badge.style.color = '#ef4444';
+    }
+    top.appendChild(label);
+    top.appendChild(badge);
+    row.appendChild(top);
+
+    if (!ok && fixText) {
+      const fix = document.createElement('span');
+      fix.style.color = 'var(--text-muted)';
+      fix.style.fontSize = '10px';
+      fix.textContent = fixText;
+      row.appendChild(fix);
+    }
+    return row;
+  }
+
+  async function openDiagnosticsModal() {
+    if (!modalDiagnostics) return;
+    modalDiagnostics.style.display = 'flex';
+    if (!diagnosticsList) return;
+    diagnosticsList.replaceChildren();
+
+    const loading = document.createElement('div');
+    loading.textContent = 'Checking system...';
+    loading.style.color = 'var(--text-muted)';
+    loading.style.fontSize = '11px';
+    diagnosticsList.appendChild(loading);
+
+    try {
+      const resp = await fetch('/api/health');
+      latestHealthData = await resp.json();
+      diagnosticsList.replaceChildren();
+
+      // FFmpeg
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'FFmpeg Engine',
+        latestHealthData.ffmpeg,
+        'Install: winget install Gyan.FFmpeg, then restart.',
+        latestHealthData.ffmpeg ? 'Installed' : 'Missing'
+      ));
+
+      // Disk space
+      const free = latestHealthData.disk_free_gb || 0;
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'Disk Free Space',
+        free >= 3.0,
+        free < 3.0 ? 'Low disk space.' : '',
+        `${free} GB`
+      ));
+
+      // Faster-Whisper
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'Faster-Whisper (Captions)',
+        latestHealthData.faster_whisper,
+        'Auto-subtitles off (type captions instead). pip install faster-whisper',
+        latestHealthData.faster_whisper ? 'Installed' : 'Optional'
+      ));
+
+      // OpenCV
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'OpenCV (Face Tracking & Thumbnails)',
+        latestHealthData.opencv,
+        'Face tracking disabled (centre crop used). pip install opencv-python-headless',
+        latestHealthData.opencv ? 'Installed' : 'Optional'
+      ));
+
+      // yt-dlp
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'yt-dlp Downloader',
+        Boolean(latestHealthData.yt_dlp),
+        '',
+        latestHealthData.yt_dlp || 'Available'
+      ));
+
+      // API Keys
+      const keys = latestHealthData.keys || {};
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'YouTube API Key',
+        Boolean(keys.youtube),
+        'Set in Settings > Trend Radar for channel searches.',
+        keys.youtube ? 'Configured' : 'Not set'
+      ));
+
+      diagnosticsList.appendChild(renderDiagnosticsItem(
+        'Anthropic Claude Key',
+        Boolean(keys.anthropic),
+        'Set in Settings > AI for premium titles & captions.',
+        keys.anthropic ? 'Configured' : 'Offline Mode'
+      ));
+
+    } catch (e) {
+      diagnosticsList.replaceChildren();
+      const err = document.createElement('div');
+      err.textContent = 'Failed to load diagnostics: ' + e.message;
+      err.style.color = '#ef4444';
+      diagnosticsList.appendChild(err);
+    }
+  }
+
+  function closeDiagnosticsModal() {
+    if (modalDiagnostics) modalDiagnostics.style.display = 'none';
+  }
+
+  async function copyDiagnostics() {
+    try {
+      const hResp = await fetch('/api/health');
+      const health = await hResp.json();
+      const yResp = await fetch('/api/system/ytdlp');
+      const ytdlp = await yResp.json();
+      const lResp = await fetch('/api/system/log-tail?lines=50');
+      const log = await lResp.json();
+
+      const summary = [
+        "=== REELCRAFT STUDIO DIAGNOSTICS ===",
+        `Version: ${health.version || 'unknown'}`,
+        `Platform: ${health.platform || 'unknown'}`,
+        `FFmpeg: ${health.ffmpeg ? 'Yes (' + health.ffmpeg_path + ')' : 'NO'}`,
+        `Disk Free: ${health.disk_free_gb} GB`,
+        `OpenCV: ${health.opencv}`,
+        `Faster-Whisper: ${health.faster_whisper}`,
+        `Edge-TTS: ${health.edge_tts}`,
+        `Demucs: ${health.demucs}`,
+        `yt-dlp: ${ytdlp.version || ytdlp.current || 'unknown'}`,
+        `YouTube Key: ${health.keys && health.keys.youtube}`,
+        `Anthropic Key: ${health.keys && health.keys.anthropic}`,
+        "",
+        "=== RECENT LOGS ===",
+        log.text || (log.lines ? log.lines.join("\n") : "No logs recorded."),
+      ].join("\n");
+
+      await navigator.clipboard.writeText(summary);
+      alert("Diagnostics copied to clipboard!");
+    } catch (e) {
+      alert("Failed to copy diagnostics: " + e.message);
+    }
+  }
+
+  if (btnSystemStatus) btnSystemStatus.addEventListener('click', () => openDiagnosticsModal());
+  if (btnCloseDiagnostics) btnCloseDiagnostics.addEventListener('click', closeDiagnosticsModal);
+  if (btnOkDiagnostics) btnOkDiagnostics.addEventListener('click', closeDiagnosticsModal);
+  if (btnCopyDiagnostics) btnCopyDiagnostics.addEventListener('click', copyDiagnostics);
+
+  checkSystemHealth(true);
 });

@@ -82,6 +82,15 @@ def ffmpeg_threads() -> int:
     return max(1, min(4, (os.cpu_count() or 2) - 1))
 
 
+def ensure_disk(path, need_gb: float = 2.0) -> None:
+    p = Path(path).resolve()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    free = shutil.disk_usage(str(p)).free / 1e9
+    if free < need_gb:
+        raise FFmpegError(f"Only {free:.1f} GB free on that drive - need about {need_gb} GB.")
+
+
 _HEAVY = threading.Semaphore(1)
 
 

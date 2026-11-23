@@ -1,5 +1,7 @@
+import copy
 import json
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -65,6 +67,7 @@ _SETTINGS_SCHEMA = {
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
     "anthropic_api_key": (str, ""),
+    "channels": (list, []),
 }
 
 
@@ -76,7 +79,7 @@ def _atomic_write_json(path: Path, data) -> None:
 
 
 def get_settings() -> dict:
-    settings = {k: v[1] for k, v in _SETTINGS_SCHEMA.items()}
+    settings = {k: copy.deepcopy(v[1]) for k, v in _SETTINGS_SCHEMA.items()}
     with _io_lock:
         if SETTINGS_FILE.exists():
             try:
@@ -134,7 +137,10 @@ def add_to_history(item: dict) -> None:
         _atomic_write_json(HISTORY_FILE, history[:100])
 
 
-def get_download_dir() -> Path:
-    p = Path(get_settings().get("download_dir") or DEFAULT_DOWNLOAD_DIR)
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+def get_download_dir(channel_id: str = "") -> Path:
+    base = Path(get_settings().get("download_dir") or DEFAULT_DOWNLOAD_DIR)
+    if channel_id and re.fullmatch(r"[a-z0-9_-]{1,24}", channel_id):
+        base = base / channel_id
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+

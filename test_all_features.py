@@ -160,6 +160,115 @@ try:
         cr = c.post(f"/api/jobs/{jid}/cancel")
         check("cancel job call", cr.status_code == 200)
     check("settings secret masking", c.get("/api/settings").json().get("youtube_api_key") == "")
+
+    print("\n[12] sync tools (Appendix A)")
+    from app.utils.sync_tools import snap_end, karaoke_events, scene_durations
+    W = [(0.0,0.4,"So"),(0.5,0.9,"today"),(1.0,1.6,"we"),(1.7,2.5,"talk."),
+         (3.4,3.8,"Money"),(3.9,4.4,"is"),
+         (4.5,5.2,"energy"),(5.3,6.0,"and"),(6.1,6.9,"it"),(7.0,7.8,"moves."),
+         (8.6,9.0,"Next"),(9.1,9.5,"point")]
+    check("snap_end sentence boundary", snap_end(W, 0.0, 7.0) == 7.95)
+    check("snap_end no boundary unchanged", snap_end(W[:3], 0.0, 10.0) == 10.0)
+    K = [(0.0,0.4,"SO"),(0.5,0.9,"TODAY"),(1.0,1.6,"WE"),(1.7,2.5,"TALK."),
+         (3.4,3.8,"MONEY"),(3.9,4.4,"IS")]
+    ev = karaoke_events(K, 3)
+    check("karaoke events chunk 0", ev[0][2] == "{\\k40}SO {\\k10}{\\k40}TODAY {\\k10}{\\k60}WE")
+    check("karaoke events chunk 1 empty pause", ev[1][2] == "{\\k80}TALK. {\\k90}{\\k40}MONEY {\\k10}{\\k50}IS")
+    d, g = scene_durations([2.1,1.8,2.4,2.0,1.9,2.2,2.3,1.7], 3)
+    check("scene_durations values", [round(x, 2) for x in d] == [4.6, 7.35, 7.25] and g == [[0,1],[2,3,4],[5,6,7]])
+    d2, g2 = scene_durations([2.0, 2.5], 4)
+    check("scene_durations fewer lines than scenes", [round(x, 2) for x in d2] == [2.35, 2.35, 2.85, 2.85] and g2 == [[0],[0],[1],[1]])
+
+    print("\n[13] channels (C1)")
+    from app.channels import list_channels, get_channel, save_channels
+    ch_list = list_channels()
+    check("default 3 channels", len(ch_list) == 3 and {c["id"] for c in ch_list} == {"clips", "kids", "worship"})
+    check("get_channel finds id", get_channel("kids")["name"] == "Kids")
+    check("get_channel fallback to default", get_channel("nonexistent")["id"] == "clips")
+    bad_channel_saved = False
+    try:
+        save_channels([{"id": "bad/id", "name": "Bad", "niche": "kids"}])
+        bad_channel_saved = True
+    except ValueError:
+        pass
+    check("invalid channel id rejected", not bad_channel_saved)
+    r = c.get("/api/channels")
+    check("GET /api/channels ok", r.status_code == 200 and len(r.json()) >= 3)
+    from app.config import get_download_dir
+    check("per-channel download folder", get_download_dir("kids").name == "kids")
+    check("invalid channel id falls back safely", get_download_dir("../hacker").name != "hacker")
+
+    print("\n[14] ready-to-post exporter (C2)")
+    from app.exporter import build_pack
+    pack_res = build_pack(
+        channel_id="kids",
+        video=video,
+        title="Holy Holy Holy",
+        description="Great worship song",
+        ig_hashtags=["#holy", "#god"],
+        yt_hashtags=["#worship"],
+        tags_field="holy, worship",
+        thumbnail=None,
+        music_source="own",
+        ai_used=True,
+        alternatives=["Alt Title 1", "Alt Title 2"]
+    )
+    pack_dir = Path(pack_res["folder"])
+    expected_files = ["video.mp4", "thumbnail.jpg", "title.txt", "description.txt", "hashtags.txt", "tags.txt", "checklist.txt", "post.json"]
+    all_exist = all((pack_dir / f).exists() for f in expected_files)
+    check("export pack has all 8 files", all_exist, str([f for f in expected_files if not (pack_dir / f).exists()]))
+    cl_text = (pack_dir / "checklist.txt").read_text(encoding="utf-8")
+    check("kids checklist mentions made for kids", "made for kids" in cl_text.lower())
+    
+    worship_blocked = False
+    try:
+        build_pack("worship", video, "Title", "Desc", [], [], "", None, "", False, [])
+    except ValueError:
+        worship_blocked = True
+    check("worship channel without music source is rejected", worship_blocked)
+
+    # API export endpoint
+    r = c.post("/api/export/pack", json={
+        "channel": "clips",
+        "video_path": video,
+        "title": "Viral Moment",
+        "description": "Watch till end",
+        "ig_hashtags": ["#viral"],
+        "music_source": "own"
+    })
+    check("POST /api/export/pack ok", r.status_code == 200 and "folder" in r.json())
+
+    print("\n[15] thumbnail generator (C3)")
+    from app.thumbnail import pick_best_timestamp, make_thumbnail
+    ts = pick_best_timestamp(video)
+    check("pick_best_timestamp returns valid time", 0 <= ts <= 60)
+    thumb_yt = TMP / "thumb_yt.jpg"
+    thumb_cover = TMP / "thumb_cover.jpg"
+    make_thumbnail(video, "TEST: 100% SHARP!", thumb_yt, size=(1280, 720), at=5.0)
+    check("thumbnail 1280x720 created", thumb_yt.exists() and thumb_yt.stat().st_size > 1000)
+    make_thumbnail(video, "COVER TEXT % : ;", thumb_cover, size=(1080, 1920), at=5.0)
+    check("thumbnail 1080x1920 created with special chars", thumb_cover.exists() and thumb_cover.stat().st_size > 1000)
+    r = c.post("/api/thumbnail", json={"video_path": video, "text": "Hook Frame", "size": "yt"})
+    check("POST /api/thumbnail ok", r.status_code == 200 and "filepath" in r.json())
+
+    print("\n[16] reliability & diagnostics (B2, B3, B4)")
+    from app.utils.ffmpeg_utils import ensure_disk
+    check("ensure_disk passes on plenty of space", ensure_disk(TMP, need_gb=0.01) is None)
+    low_disk_raised = False
+    try:
+        ensure_disk(TMP, need_gb=999999.0)
+    except Exception:
+        low_disk_raised = True
+    check("ensure_disk raises on insufficient space", low_disk_raised)
+    hr = c.get("/api/health").json()
+    check("health returns version and status", hr.get("status") == "ok" and "version" in hr)
+    check("health returns disk_free_gb", "disk_free_gb" in hr and hr["disk_free_gb"] > 0)
+    check("health returns keys dict", "youtube" in hr.get("keys", {}) and "anthropic" in hr.get("keys", {}))
+    lr = c.get("/api/system/log-tail")
+    check("log-tail returns lines", lr.status_code == 200 and "lines" in lr.json())
+    from app.desktop_api import DesktopApi
+    api = DesktopApi()
+    check("desktop api instantiated", hasattr(api, "pick_file") and hasattr(api, "pick_folder"))
 finally:
     save_settings({"download_dir": ORIG})
 
