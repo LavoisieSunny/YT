@@ -375,6 +375,8 @@ try:
     print("\n[20] projects & tracker (G1, G2)")
     import app.projects as proj
     import app.tracker as track
+    proj.PROJECTS_DIR = TMP / "projects"
+    track.POSTS_FILE = TMP / "posts.json"
     dummy_img = TMP / "dummy_asset.jpg"
     dummy_img.write_bytes(b"dummy")
     saved_p = proj.save_project({

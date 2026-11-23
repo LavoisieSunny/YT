@@ -1,4 +1,5 @@
 import collections
+import functools
 import json
 import logging
 import mimetypes
@@ -325,16 +326,24 @@ def _stream_url(p: str) -> str:
     return f"/api/stream-file?path={quote(os.path.abspath(p))}"
 
 
-# ------------------------------------------------------------------ health
+# ------------------------------------------------------------------ health & ping
+@app.get("/api/ping")
+def api_ping():
+    """Ultra-fast (0.1ms) ping endpoint for startup detection and process reuse."""
+    return {"status": "ok", "app": "reelcraft"}
+
+
+@functools.lru_cache(maxsize=32)
+def _check_module_cached(mod: str) -> bool:
+    try:
+        __import__(mod)
+        return True
+    except Exception:
+        return False
+
+
 @app.get("/api/health")
 def api_health():
-    def has(mod):
-        try:
-            __import__(mod)
-            return True
-        except Exception:
-            return False
-
     settings = get_settings()
     yt_key = bool(settings.get("youtube_api_key"))
     ant_key = bool(settings.get("anthropic_api_key"))
@@ -346,15 +355,29 @@ def api_health():
         "ffmpeg": ffmpeg_available(),
         "ffmpeg_path": find_binary("ffmpeg"),
         "yt_dlp": ytdlp_updater.status().get("version", "unknown"),
-        "opencv": has("cv2"),
-        "faster_whisper": has("faster_whisper"),
-        "edge_tts": has("edge_tts"),
-        "pywin32": has("win32com"),
-        "demucs": has("demucs"),
+        "opencv": _check_module_cached("cv2"),
+        "faster_whisper": _check_module_cached("faster_whisper"),
+        "edge_tts": _check_module_cached("edge_tts"),
+        "pywin32": _check_module_cached("win32com"),
+        "demucs": _check_module_cached("demucs"),
         "disk_free_gb": disk_free,
         "keys": {"youtube": yt_key, "anthropic": ant_key},
         "platform": sys.platform,
     }
+
+
+@app.get("/api/system/pick-file")
+def api_system_pick_file(kind: str = "media"):
+    from app.desktop_api import pick_file_native
+    path = pick_file_native(kind)
+    return {"path": path}
+
+
+@app.get("/api/system/pick-folder")
+def api_system_pick_folder():
+    from app.desktop_api import pick_folder_native
+    path = pick_folder_native()
+    return {"path": path}
 
 
 @app.get("/api/system/log-tail")

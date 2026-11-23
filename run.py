@@ -1,3 +1,4 @@
+import json
 import socket
 import sys
 import threading
@@ -32,11 +33,15 @@ def _port_free(port: int) -> bool:
 
 
 def _is_our_app(port: int) -> bool:
-    try:
-        with urllib.request.urlopen(f"http://{HOST}:{port}/api/health", timeout=1.5) as r:
-            return r.status == 200
-    except Exception:
-        return False
+    for endpoint in ("/api/ping", "/api/health"):
+        try:
+            req = urllib.request.Request(f"http://{HOST}:{port}{endpoint}", headers={"User-Agent": "ReelCraft"})
+            with urllib.request.urlopen(req, timeout=2.5) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 def _pick_port() -> int:
@@ -76,9 +81,19 @@ def _check_ffmpeg():
 
 def main():
     _setup_stdio_for_windowed_exe()
-    mode = "--browser" if "--browser" in sys.argv else ("--desktop" if "--desktop" in sys.argv else "auto")
+    is_frozen = bool(getattr(sys, "frozen", False))
+    if "--browser" in sys.argv:
+        mode = "browser"
+    elif "--desktop" in sys.argv:
+        mode = "desktop"
+    else:
+        # Default: packaged .exe uses desktop window; command-line run defaults to browser
+        # to ensure 100% responsiveness without WinForms/pythonnet STA thread locks.
+        mode = "desktop" if is_frozen else "browser"
 
-    if _is_our_app(PREFERRED_PORT):                         # second launch: reuse the running instance
+    if _is_our_app(PREFERRED_PORT):
+        print(f"\n ReelCraft Studio is already running at http://{HOST}:{PREFERRED_PORT}")
+        print(" Opening in your default web browser...\n")
         webbrowser.open(f"http://{HOST}:{PREFERRED_PORT}")
         return
 
@@ -90,9 +105,11 @@ def main():
         print("Server did not start - see .app_data/reelcraft.log")
         return
 
-    print(f"\n ReelCraft Studio running at {url}\n")
+    print("=" * 60)
+    print(f" ReelCraft Studio running at {url}")
+    print("=" * 60)
 
-    if mode != "--browser":
+    if mode == "desktop":
         try:
             import webview
             from app.desktop_api import DesktopApi
@@ -102,17 +119,18 @@ def main():
                 min_size=(900, 600), background_color="#0b0d11", js_api=api
             )
             api.window = window
-            webview.start(debug=False)                      # blocks until the window closes
+            webview.start(debug=False)
             return
         except Exception as e:
             print(f"Desktop window unavailable ({e}); opening your browser instead.")
 
+    print(f"Opening browser at {url} (Press Ctrl+C to stop)...")
     webbrowser.open(url)
     try:
-        while server_thread.is_alive():                     # keep the SAME server alive (old code started a 2nd one -> port clash)
+        while server_thread.is_alive():
             time.sleep(1)
     except KeyboardInterrupt:
-        pass
+        print("\nStopping ReelCraft Studio...")
 
 
 if __name__ == "__main__":

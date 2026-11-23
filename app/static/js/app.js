@@ -2493,6 +2493,19 @@ document.addEventListener('DOMContentLoaded', () => {
         console.warn("pywebview pick_file error:", e);
       }
     }
+    // Fallback for browser mode: invoke server-side native OS file dialog
+    try {
+      const resp = await fetch(`/api/system/pick-file?kind=${encodeURIComponent(kind)}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.path && inputEl) {
+          inputEl.value = data.path;
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn("Server file dialog failed:", e);
+    }
     const p = prompt('Paste the full file path:');
     if (p && inputEl) inputEl.value = p.replace(/^"|"$/g, '');
   };
