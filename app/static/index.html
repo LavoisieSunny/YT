@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ReelCraft Studio - Creator Media & Music Engine</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <span class="brand-title">REELCRAFT</span>
+        <span class="brand-sub">CREATOR STUDIO</span>
+      </div>
+      <span class="app-badge">WORSHIP PRO EDITION</span>
+    </div>
+
+    <!-- Mode Tabs -->
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="tab-downloader">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        Media Downloader
+      </button>
+
+      <button class="nav-tab" data-tab="tab-audio-studio">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M9 18V5l12-2v13"></path>
+          <circle cx="6" cy="18" r="3"></circle>
+          <circle cx="18" cy="16" r="3"></circle>
+        </svg>
+        Worship Audio Studio
+      </button>
+
+      <button class="nav-tab" data-tab="tab-video-studio">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect>
+          <line x1="7" y1="2" x2="7" y2="22"></line>
+          <line x1="17" y1="2" x2="17" y2="22"></line>
+          <line x1="2" y1="12" x2="22" y2="12"></line>
+          <line x1="2" y1="7" x2="7" y2="7"></line>
+          <line x1="2" y1="17" x2="7" y2="17"></line>
+          <line x1="17" y1="17" x2="22" y2="17"></line>
+          <line x1="17" y1="7" x2="22" y2="7"></line>
+        </svg>
+        AI Video Studio
+      </button>
+
+      <button class="nav-tab" data-tab="tab-kids-studio">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+          <line x1="9" y1="9" x2="9.01" y2="9"></line>
+          <line x1="15" y1="9" x2="15.01" y2="9"></line>
+        </svg>
+        Kids Rhymes Studio
+      </button>
+
+      <button class="nav-tab" data-tab="tab-clipper">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="6" cy="6" r="3"></circle>
+          <circle cx="6" cy="18" r="3"></circle>
+          <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+          <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+          <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+        </svg>
+        AI Shorts Clipper
+      </button>
+
+      <button class="nav-tab" data-tab="tab-radar">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="2" x2="12" y2="6"></line>
+          <line x1="12" y1="18" x2="12" y2="22"></line>
+          <line x1="2" y1="12" x2="6" y2="12"></line>
+          <line x1="18" y1="12" x2="22" y2="12"></line>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        Trend Radar
+      </button>
+
+      <button class="nav-tab" data-tab="tab-library">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+        Library & Storage
+      </button>
+    </nav>
+
+    <!-- Header Actions -->
+    <div class="header-actions">
+      <button class="btn-ghost" id="btnCleanTempTop" title="Clean temporary cache to save disk space">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </svg>
+        <span>Clean Cache</span>
+      </button>
+      <button class="btn-ghost" id="btnOpenDownloadsFolder" title="Open Downloads Folder">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>Downloads</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="main-content">
+    
+    <!-- TAB 1: MEDIA DOWNLOADER -->
+    <section id="tab-downloader" class="tab-pane active">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>Universal High-Res Downloader</h1>
+          <p>YouTube 4K, Instagram Reels, Pinterest Pins, and 320k Audio without limits or compression loss.</p>
+        </div>
+        <div class="supported-tags">
+          <span class="tag tag-yt">YouTube 4K</span>
+          <span class="tag tag-ig">Instagram Reels</span>
+          <span class="tag tag-pin">Pinterest HD</span>
+          <span class="tag tag-mp3">320k Audio</span>
+        </div>
+      </div>
+
+      <!-- Input Bar Container -->
+      <div class="omni-bar-container">
+        <div class="omni-bar">
+          <div class="omni-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+          </div>
+          <input type="text" id="urlInput" placeholder="Paste link (YouTube, Instagram, Pinterest, or Direct Media)..." autocomplete="off" spellcheck="false">
+          <button class="btn-paste" id="btnPasteClipboard" title="Paste from clipboard">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <span>Paste</span>
+          </button>
+          <button class="btn-primary" id="btnInspect">
+            <span>Inspect Link</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Loading State -->
+      <div class="inspect-loading" id="inspectLoading" style="display: none;">
+        <div class="spinner"></div>
+        <span>Analyzing stream streams & extractors...</span>
+      </div>
+
+      <!-- Error State -->
+      <div class="alert-box alert-error" id="inspectError" style="display: none;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span id="errorMessage">Unable to probe link.</span>
+      </div>
+
+      <!-- Inspection Card -->
+      <div class="media-card" id="mediaCard" style="display: none;">
+        <div class="media-preview-col">
+          <div class="thumbnail-wrapper">
+            <img id="mediaThumbnail" src="" alt="Thumbnail Preview">
+            <span class="media-duration-badge" id="mediaDurationBadge">00:00</span>
+            <span class="media-platform-badge" id="mediaPlatformBadge">YOUTUBE</span>
+          </div>
+        </div>
+
+        <div class="media-details-col">
+          <div class="media-header">
+            <h2 id="mediaTitle">Media Title</h2>
+            <div class="media-meta">
+              <span class="author-name" id="mediaAuthor">Creator Name</span>
+            </div>
+          </div>
+
+          <!-- Direct Choice Action: Video or Music -->
+          <div class="choice-container" id="choiceContainer">
+            <div class="section-label" id="choiceHeaderLabel">SELECT DOWNLOAD TYPE</div>
+            <div class="choice-action-cards" id="choiceActionCards">
+              <!-- Populated dynamically: Video Card, Music Card, Image Card -->
+            </div>
+          </div>
+
+          <div class="format-section" id="moreFormatsSection" style="margin-top: 14px;">
+            <div class="section-label">ADVANCED RESOLUTION CHOICES</div>
+            <div class="format-grid" id="formatGrid"></div>
+          </div>
+
+          <div class="download-action-bar">
+            <div class="storage-info">
+              <span>Saves directly to: </span>
+              <strong id="destPathLabel">~/Downloads/YT-Creator-Studio</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Download Progress Card -->
+      <div class="progress-card" id="progressCard" style="display: none;">
+        <div class="progress-header">
+          <div class="progress-meta">
+            <span class="progress-status" id="progressStatus">DOWNLOADING</span>
+            <span class="progress-filename" id="progressFilename">filename.mp4</span>
+          </div>
+          <div class="progress-stats">
+            <span class="progress-speed" id="progressSpeed">0 MB/s</span>
+            <span class="progress-eta" id="progressEta">ETA: --</span>
+            <span class="progress-pct" id="progressPct">0%</span>
+          </div>
+        </div>
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
+        </div>
+        <div class="progress-footer" id="progressFooter" style="display: none;">
+          <span class="success-label">Download completed successfully!</span>
+          <div class="footer-actions">
+            <button class="btn-secondary" id="btnOpenFile">Open File</button>
+            <button class="btn-secondary" id="btnShowInFolder">Show in Folder</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: WORSHIP AUDIO STUDIO -->
+    <section id="tab-audio-studio" class="tab-pane">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>Worship & Cinematic Audio Studio</h1>
+          <p>Cathedral shimmer reverb, multi-part choir harmonies, YouTube -14 LUFS mastering, and AI vocal styling.</p>
+        </div>
+        <div class="cloud-badge">
+          <span class="pulse-dot"></span>
+          <span>Ultra-Fast Stream Processing (Zero Local RAM Freeze)</span>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Module 1: Broadcast Worship Mastering Rack -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>1. YouTube Worship Mastering Rack (-14 LUFS)</h3>
+            <span class="panel-tag">BROADCAST QUALITY</span>
+          </div>
+
+          <div class="form-group">
+            <label>Selected Audio Track (Paste YouTube Link or File)</label>
+            <div class="audio-source-picker">
+              <input type="text" id="masterAudioPathInput" placeholder="Paste YouTube link (https://...) or file path...">
+              <button class="btn-secondary" id="btnPasteMasterUrl">Paste Link</button>
+              <button class="btn-secondary" id="btnPickLastAudioMaster">Use Last Download</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Worship Acoustic Style Preset</label>
+            <div class="preset-card-grid" id="worshipPresetsGrid">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+
+          <div class="toggle-group">
+            <label class="toggle-switch">
+              <input type="checkbox" id="chkAddChoir" checked>
+              <span class="slider-toggle"></span>
+            </label>
+            <div class="toggle-label">
+              <strong>Add Multi-Part Worship Choir & Harmonies</strong>
+              <span>Generates wide congregational stereo backing vocals</span>
+            </div>
+          </div>
+
+          <button class="btn-primary btn-generate" id="btnRunMastering">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+            </svg>
+            <span>Master Audio to YouTube Standard</span>
+          </button>
+
+          <!-- Master Result Card -->
+          <div class="ai-result-card" id="masterResultCard" style="display: none; margin-top: 16px;">
+            <div class="result-header">
+              <span class="badge-success">Mastered Track Ready</span>
+              <span id="masterFilename" style="font-size: 12px; color: var(--text-secondary);">master.mp3</span>
+            </div>
+            <div style="margin-top: 12px;">
+              <audio id="masterAudioPlayer" controls style="width: 100%; border-radius: 6px;"></audio>
+            </div>
+            <div class="result-actions" style="margin-top: 10px;">
+              <button class="btn-secondary" id="btnOpenMasterFile">Open Master in Explorer</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Module 2: AI Vocal & Accent Style Transfer -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>2. AI Vocal Accent & Performance Style</h3>
+            <span class="panel-tag">VOICE CONVERSION</span>
+          </div>
+
+          <div class="form-group">
+            <label>Target Vocal Profile</label>
+            <div class="voice-profile-grid" id="voiceProfileGrid"></div>
+          </div>
+
+          <div class="form-group">
+            <div class="slider-header">
+              <label>Pitch Transposition</label>
+              <span class="slider-val" id="pitchValDisplay">0 Semitones (Original)</span>
+            </div>
+            <input type="range" id="pitchSlider" min="-12" max="12" value="0" step="1">
+            <div class="slider-ticks">
+              <span>-12 (Male)</span>
+              <span>0 (Original)</span>
+              <span>+12 (Female)</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Song Lyrics (Reference)</label>
+            <textarea id="aiLyricsInput" rows="3" placeholder="Paste lyrics here to anchor vocal structure..."></textarea>
+          </div>
+
+          <button class="btn-secondary btn-generate" id="btnGenerateAICover">
+            <span>Apply Voice & Accent Transformation</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI VIDEO STUDIO -->
+    <section id="tab-video-studio" class="tab-pane">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>AI Video Creation Studio (Jesus & Worship Edits)</h1>
+          <p>Turn sacred images into 60fps cinematic camera motion, expand missing scenes with FLUX AI, and sync to your music.</p>
+        </div>
+        <div class="cloud-badge">
+          <span class="pulse-dot"></span>
+          <span>Zero Local RAM Load (Cloud Scene Generation)</span>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Scene Builder -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>1. Storyboard & Scene Builder</h3>
+            <span class="panel-tag" id="sceneCountTag">0 SCENES</span>
+          </div>
+
+          <div class="form-group">
+            <label>Target Video Format / Aspect Ratio</label>
+            <div class="aspect-ratio-selector">
+              <button class="ratio-btn active" data-ratio="9:16">
+                <strong>9:16 Vertical</strong>
+                <span>YouTube Shorts & Reels (1080x1920)</span>
+              </button>
+              <button class="ratio-btn" data-ratio="16:9">
+                <strong>16:9 Widescreen</strong>
+                <span>YouTube Long-Form (1920x1080)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Scene Generator Prompt Box -->
+          <div class="form-group">
+            <label>Generate AI Scene (Cloud FLUX.1 Engine)</label>
+            <div class="scene-prompt-box">
+              <input type="text" id="scenePromptInput" placeholder="e.g. Jesus walking on water sunset golden light rays, Lion of Judah...">
+              <button class="btn-secondary" id="btnGenerateSceneImg">Generate Scene</button>
+            </div>
+          </div>
+
+          <!-- Image URL or Local Path Input -->
+          <div class="form-group">
+            <label>Or Add Image URL / Local Image File</label>
+            <div class="scene-prompt-box">
+              <input type="text" id="customImgPathInput" placeholder="Paste direct image URL or local path to your Jesus image...">
+              <button class="btn-secondary" id="btnAddCustomImg">Add to Storyboard</button>
+            </div>
+          </div>
+
+          <!-- Scenes Grid -->
+          <div class="form-group">
+            <label>Storyboard Scenes</label>
+            <div class="storyboard-tray" id="storyboardTray">
+              <div class="empty-tray" id="emptyTrayMsg">No scenes added yet. Generate scenes above or add image links!</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Audio Sync & Video Assembly -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>2. Audio Sync & Assembly</h3>
+            <span class="panel-tag">60FPS MOTION</span>
+          </div>
+
+          <div class="form-group">
+            <label>Worship Audio Track (Paste YouTube Link or File)</label>
+            <div class="audio-source-picker">
+              <input type="text" id="videoAudioPathInput" placeholder="Paste YouTube link (https://...) or file path...">
+              <button class="btn-secondary" id="btnPasteVideoAudioUrl">Paste Link</button>
+              <button class="btn-secondary" id="btnPickLastAudioVideo">Use Last Audio</button>
+            </div>
+            <!-- Audio Segment & Chorus Trimmer Card -->
+            <div class="audio-trim-card" style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:8px; padding:12px; margin-top:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:12px; font-weight:700; color:var(--text-primary);">✂️ Song Chorus & Segment Trimmer</span>
+                <span id="audioCurrentPlayTime" style="font-size:11px; font-family:var(--font-mono); color:var(--accent-crimson);">00:00</span>
+              </div>
+              <audio id="videoAudioPlayer" controls style="width:100%; height:32px; border-radius:4px; margin-bottom:8px; display:none;"></audio>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div>
+                  <label style="font-size:11px; color:var(--text-secondary);">Start Time (mm:ss or sec)</label>
+                  <input type="text" id="videoAudioCutStart" value="00:00" style="width:100%; padding:6px 10px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:4px; color:#fff; font-size:12px; font-family:var(--font-mono);">
+                </div>
+                <div>
+                  <label style="font-size:11px; color:var(--text-secondary);">End Time (mm:ss or Auto)</label>
+                  <input type="text" id="videoAudioCutEnd" placeholder="Auto / Full" style="width:100%; padding:6px 10px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:4px; color:#fff; font-size:12px; font-family:var(--font-mono);">
+                </div>
+              </div>
+              <div style="display:flex; gap:6px; margin-top:8px;">
+                <button class="btn-secondary" id="btnSetVideoAudioStartCurrent" style="font-size:11px; padding:4px 8px;">📌 Set Start to Current Playhead</button>
+                <button class="btn-secondary" id="btnPreviewVideoAudioCut" style="font-size:11px; padding:4px 8px;">▶ Preview Audio Cut</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Duration Mode</label>
+            <div class="duration-selector">
+              <button class="dur-btn active" data-dur="full">Full Song Length</button>
+              <button class="dur-btn" data-dur="30">30s Short</button>
+              <button class="dur-btn" data-dur="60">60s Reel</button>
+            </div>
+          </div>
+
+          <div class="cinematic-features-list">
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>60fps Dynamic Ken Burns Camera Pan & Push-In</span>
+            </div>
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Sacred Volumetric Golden Lighting & Color Grade</span>
+            </div>
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Auto-Cleans Temporary Files After Video Render</span>
+            </div>
+          </div>
+
+          <button class="btn-primary btn-generate" id="btnAssembleVideo">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <span>Render Music Video</span>
+          </button>
+
+          <!-- Render Progress / Result Card -->
+          <div class="ai-result-card" id="videoResultCard" style="display: none; margin-top: 16px;">
+            <div class="result-header">
+              <span class="badge-success">Video Render Complete</span>
+              <span id="renderedVideoFilename" style="font-size: 12px; color: var(--text-secondary);">JesusEdit_Shorts.mp4</span>
+            </div>
+            <div style="margin-top: 12px;">
+              <video id="renderedVideoPlayer" controls style="width: 100%; border-radius: 8px; max-height: 280px; background: #000;"></video>
+            </div>
+            <!-- Video Trimmer / Editor Box -->
+            <div class="video-trimmer-box" style="margin-top: 12px; padding: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px;">
+              <div style="font-size: 12px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
+                <span>✂️ Video Editor Cutter: Trim Generated Video</span>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <div>
+                  <span style="font-size: 10px; color: var(--text-secondary); display: block;">Start (mm:ss)</span>
+                  <input type="text" id="trimWorshipVidStart" value="00:00" style="width: 80px; padding: 6px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: #fff; font-size: 12px; font-family: var(--font-mono);">
+                </div>
+                <div>
+                  <span style="font-size: 10px; color: var(--text-secondary); display: block;">End (mm:ss)</span>
+                  <input type="text" id="trimWorshipVidEnd" placeholder="00:30" style="width: 80px; padding: 6px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: #fff; font-size: 12px; font-family: var(--font-mono);">
+                </div>
+                <button class="btn-secondary" id="btnTrimWorshipVideo" style="padding: 7px 14px; font-size: 12px; margin-top: 14px;">✂️ Cut & Save Video</button>
+              </div>
+              <div id="trimWorshipVidStatus" style="font-size: 11px; color: var(--accent-emerald); margin-top: 6px; display: none;"></div>
+            </div>
+            <div class="result-actions" style="margin-top: 12px;">
+              <button class="btn-primary" id="btnOpenRenderedVideo">Open Video in Explorer</button>
+            </div>
+
+            <!-- Titles & Hashtags Card -->
+            <div class="metadata-card" id="worshipMetadataCard" style="display: none; margin-top: 14px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h4 style="font-size: 13px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                  <span>🏷️ Titles & Hashtags</span>
+                </h4>
+                <span class="meta-source-badge" style="font-size: 10px; color: var(--text-muted); font-family: var(--font-mono);">OPTIMIZED FOR YT & IG</span>
+              </div>
+              <div style="margin-bottom: 10px;">
+                <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Title Options</label>
+                <div class="meta-titles-container" style="display: flex; flex-direction: column; gap: 6px;"></div>
+              </div>
+              <div style="margin-bottom: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary);">YouTube Description</label>
+                  <button class="btn-secondary meta-copy-desc-btn" style="padding: 3px 8px; font-size: 10px;">Copy Description</button>
+                </div>
+                <textarea class="meta-desc-box" readonly rows="3" style="width: 100%; padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--text-secondary); font-size: 11px; font-family: inherit; resize: vertical;"></textarea>
+              </div>
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary);">Hashtags (Instagram & YouTube)</label>
+                  <button class="btn-secondary meta-copy-tags-btn" style="padding: 3px 8px; font-size: 10px;">Copy Hashtags</button>
+                </div>
+                <textarea class="meta-tags-box" readonly rows="2" style="width: 100%; padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--accent-emerald); font-size: 11px; font-family: var(--font-mono); resize: none;"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: KIDS RHYME & STORY STUDIO -->
+    <section id="tab-kids-studio" class="tab-pane">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>Kids Rhyme & Story Studio</h1>
+          <p>Production-grade animated nursery rhymes, poems & toddler stories with cheerful motion & sing-along lyrics.</p>
+        </div>
+        <div class="supported-tags">
+          <span class="tag tag-amber">3D Pixar Style</span>
+          <span class="tag tag-cyan">2D Nursery Cartoon</span>
+          <span class="tag tag-emerald">Sing-Along Lyrics</span>
+          <span class="tag tag-yt">60fps Toddler Motion</span>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Storyboard & Visual Style -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>1. Visual Style & Storyboard</h3>
+            <span class="panel-tag" id="kidsSceneCountTag">0 SCENES</span>
+          </div>
+
+          <!-- Aspect Ratio Selector -->
+          <div class="form-group">
+            <label>Target Video Format / Aspect Ratio</label>
+            <div class="aspect-ratio-selector">
+              <button class="ratio-btn kids-ratio-btn active" data-ratio="16:9">
+                <strong>16:9 Landscape</strong>
+                <span>YouTube Kids & TV (1920x1080)</span>
+              </button>
+              <button class="ratio-btn kids-ratio-btn" data-ratio="9:16">
+                <strong>9:16 Vertical</strong>
+                <span>Shorts, Reels & TikTok (1080x1920)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Visual Style Presets -->
+          <div class="form-group">
+            <label>Children's Visual Art Style</label>
+            <div class="preset-card-grid" id="kidsStylesGrid">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+
+          <!-- Scene Generator Prompt Box -->
+          <div class="form-group">
+            <label>Generate Kids Scene (Cloud FLUX.1 Engine - 0MB RAM)</label>
+            <div class="scene-prompt-box">
+              <input type="text" id="kidsScenePromptInput" placeholder="e.g. Cute smiling baby star sitting on a soft cloud, singing nursery rhyme...">
+              <button class="btn-secondary" id="btnGenerateKidsSceneImg">Generate Scene</button>
+            </div>
+          </div>
+
+          <!-- Image URL or Local Path Input -->
+          <div class="form-group">
+            <label>Or Add Custom Illustration / Character Image</label>
+            <div class="scene-prompt-box">
+              <input type="text" id="kidsCustomImgPathInput" placeholder="Paste direct image URL or local path to your toddler illustrations...">
+              <button class="btn-secondary" id="btnAddKidsCustomImg">Add to Storyboard</button>
+            </div>
+          </div>
+
+          <!-- Storyboard Tray -->
+          <div class="form-group">
+            <div class="slider-header">
+              <label>Storyboard Scenes</label>
+              <button class="btn-link" id="btnClearKidsStoryboard" style="background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:11px;">Clear All</button>
+            </div>
+            <div class="storyboard-tray" id="kidsStoryboardTray">
+              <div class="empty-tray" id="emptyKidsTrayMsg">No scenes added yet. Generate cute scenes above or paste image links!</div>
+            </div>
+          </div>
+
+          <!-- Storyline / Lyrics Section -->
+          <div class="form-group">
+            <label>Poem / Rhyme Lyrics or Storyline</label>
+            <textarea id="kidsLyricsInput" rows="4" placeholder="Paste your nursery rhyme lines or toddler poem here...&#10;Line 1: Twinkle, twinkle, little star&#10;Line 2: How I wonder what you are!&#10;Line 3: Up above the world so high&#10;Line 4: Like a diamond in the sky."></textarea>
+          </div>
+
+          <div class="toggle-group">
+            <label class="toggle-switch">
+              <input type="checkbox" id="chkBurnSubtitles" checked>
+              <span class="slider-toggle"></span>
+            </label>
+            <div class="toggle-label">
+              <strong>Burn Colorful Sing-Along Subtitles</strong>
+              <span>Displays playful high-visibility cartoon lyrics synchronized across scenes</span>
+            </div>
+          </div>
+
+          <div class="form-group" id="subStyleGroup">
+            <label>Sing-Along Subtitle Style</label>
+            <select id="kidsSubStyleSelect" class="studio-select" style="width:100%; padding:8px 12px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-family:inherit; font-size:12px;">
+              <option value="bubbly_yellow">Bubbly Cartoon Yellow (Standard Cocomelon Style)</option>
+              <option value="rainbow_pop">Joyful Pop Cyan & Magenta</option>
+              <option value="storybook_white">Storybook High-Contrast White</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Right: Audio Sync & Assembly -->
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>2. Audio Sync & Kids Animation</h3>
+            <span class="panel-tag">60FPS TODDLER MOTION</span>
+          </div>
+
+          <div class="form-group">
+            <label>Kids Audio Soundtrack (YouTube Link, File, or AI Voice)</label>
+            <div class="audio-source-picker">
+              <input type="text" id="kidsAudioPathInput" placeholder="Paste YouTube link (song/nursery rhyme) or file path...">
+              <button class="btn-secondary" id="btnPasteKidsAudioUrl">Paste Link</button>
+              <button class="btn-secondary" id="btnPickLastAudioKids">Use Last Audio</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <button class="btn-secondary" id="btnGenerateKidsVoiceover" style="width:100%; display:flex; align-items:center; justify-content:center; gap:8px;">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              <span>🎙️ Generate Cheerful AI Storyteller Voice from Poem Lyrics</span>
+            </button>
+            <div id="voiceoverStatus" style="font-size:11px; color:var(--accent-emerald); margin-top:4px; display:none;"></div>
+          </div>
+
+          <div class="form-group">
+            <label>Playful Camera Motion Effect</label>
+            <select id="kidsMotionSelect" class="studio-select" style="width:100%; padding:8px 12px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-family:inherit; font-size:12px;">
+              <option value="playful_bounce">Playful Gentle Bounce (Rhythmic up/down bounce for songs)</option>
+              <option value="whimsical_float">Whimsical Float & Drift (Dreamy bedtime story drift)</option>
+              <option value="joyful_pop_zoom">Joyful Pop Zoom-In (Focus on cute characters)</option>
+              <option value="storybook_pan">Storybook Panoramic Pan (Wide scenery sweep)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Duration Mode</label>
+            <div class="duration-selector">
+              <button class="dur-btn kids-dur-btn active" data-dur="full">Full Song Length</button>
+              <button class="dur-btn kids-dur-btn" data-dur="30">30s Short</button>
+              <button class="dur-btn kids-dur-btn" data-dur="60">60s Reel</button>
+            </div>
+          </div>
+
+          <div class="cinematic-features-list">
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>High-Saturation Joyful Color Grading for Toddlers</span>
+            </div>
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Sing-Along Bubbly Subtitles Synchronized Line-by-Line</span>
+            </div>
+            <div class="feat-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Zero Local RAM Usage (Streamed Processing & Auto Disk Cleanup)</span>
+            </div>
+          </div>
+
+          <button class="btn-primary btn-generate" id="btnAssembleKidsVideo" style="background:linear-gradient(135deg, #f59e0b 0%, #ec4899 100%);">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <span>Render Production Kids Rhyme Video</span>
+          </button>
+
+          <!-- Render Progress / Result Card -->
+          <div class="ai-result-card" id="kidsVideoResultCard" style="display: none; margin-top: 16px;">
+            <div class="result-header">
+              <span class="badge-success">Kids Video Ready</span>
+              <span id="renderedKidsVideoFilename" style="font-size: 12px; color: var(--text-secondary);">KidsRhyme.mp4</span>
+            </div>
+            <div style="margin-top: 12px;">
+              <video id="kidsVideoPlayer" controls style="width: 100%; border-radius: 8px; max-height: 260px; background: #000;"></video>
+            </div>
+            <div class="result-actions" style="margin-top: 10px;">
+              <button class="btn-primary" id="btnOpenRenderedKidsVideo">Open Video in Explorer</button>
+            </div>
+
+            <!-- Titles & Hashtags Card -->
+            <div class="metadata-card" id="kidsMetadataCard" style="display: none; margin-top: 14px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h4 style="font-size: 13px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                  <span>🏷️ Titles & Hashtags</span>
+                </h4>
+                <span class="meta-source-badge" style="font-size: 10px; color: var(--text-muted); font-family: var(--font-mono);">OPTIMIZED FOR YT & IG</span>
+              </div>
+              <div style="margin-bottom: 10px;">
+                <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">Title Options</label>
+                <div class="meta-titles-container" style="display: flex; flex-direction: column; gap: 6px;"></div>
+              </div>
+              <div style="margin-bottom: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary);">YouTube Description</label>
+                  <button class="btn-secondary meta-copy-desc-btn" style="padding: 3px 8px; font-size: 10px;">Copy Description</button>
+                </div>
+                <textarea class="meta-desc-box" readonly rows="3" style="width: 100%; padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--text-secondary); font-size: 11px; font-family: inherit; resize: vertical;"></textarea>
+              </div>
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-size: 11px; font-weight: 600; color: var(--text-secondary);">Hashtags (Instagram & YouTube)</label>
+                  <button class="btn-secondary meta-copy-tags-btn" style="padding: 3px 8px; font-size: 10px;">Copy Hashtags</button>
+                </div>
+                <textarea class="meta-tags-box" readonly rows="2" style="width: 100%; padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--accent-emerald); font-size: 11px; font-family: var(--font-mono); resize: none;"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: AI VIRAL SHORTS & REELS CLIPPER -->
+    <section id="tab-clipper" class="tab-pane">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>AI Viral Shorts & Reels Clipper</h1>
+          <p>Transform 1-hour YouTube videos, sermons & podcasts into 9:16 viral shorts with AI Virality Scores & dynamic subtitles.</p>
+        </div>
+        <div class="supported-tags">
+          <span class="tag tag-yt">9:16 Vertical Reframing</span>
+          <span class="tag tag-ig">AI Virality Rating (0–100)</span>
+          <span class="tag tag-pin">Hormozi / MrBeast Subtitles</span>
+          <span class="tag tag-mp3">&lt;150MB Zero RAM Overload</span>
+        </div>
+      </div>
+
+      <!-- Clipper Input Bar -->
+      <div class="omni-bar-container">
+        <div class="omni-bar">
+          <div class="omni-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="6" cy="6" r="3"></circle>
+              <circle cx="6" cy="18" r="3"></circle>
+              <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+              <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+              <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+            </svg>
+          </div>
+          <input type="text" id="clipperUrlInput" placeholder="Paste 1-hr YouTube video link or enter local path (e.g. C:/videos/sermon.mp4)..." autocomplete="off" spellcheck="false">
+          <button class="btn-ghost" id="btnClipperPaste" title="Paste from clipboard">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+            </svg>
+            <span>Paste</span>
+          </button>
+          <button class="btn-primary" id="btnAnalyzeViralClips">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span>Detect Viral Clips</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Clipper Settings Bar -->
+      <div class="clipper-config-strip">
+        <div class="config-col">
+          <label class="config-label">Target Clip Duration</label>
+          <div class="duration-selector" id="clipperDurationSelector">
+            <button class="dur-btn clipper-dur-btn" data-dur="30">30s Short</button>
+            <button class="dur-btn clipper-dur-btn active" data-dur="45">45s Golden Reel</button>
+            <button class="dur-btn clipper-dur-btn" data-dur="60">60s Deep Dive</button>
+          </div>
+        </div>
+
+        <div class="config-col">
+          <label class="config-label">9:16 Vertical Reframing</label>
+          <select id="clipperReframeMode" class="studio-select">
+            <option value="face_track" selected>👤 Smart Face Tracking (SupoClip / OpenCV Auto-Center)</option>
+            <option value="blur_bg">🌫️ Blurred Background Side-Fill (OpusClip Aesthetic)</option>
+            <option value="center_crop">📐 Center Crop 9:16 (Zoom to Fill Frame)</option>
+            <option value="split_screen">📱 Split Screen (Speaker + Ambient Motion)</option>
+            <option value="fit_black">⬛ Fit with Black Borders (Letterbox)</option>
+          </select>
+        </div>
+
+        <div class="config-col">
+          <label class="config-label">Viral Animated Subtitles</label>
+          <select id="clipperSubtitleStyle" class="studio-select">
+            <option value="hormozi_yellow" selected>🔥 Hormozi Viral Yellow (High CTR)</option>
+            <option value="mrbeast_green">⚡ MrBeast Neon Green</option>
+            <option value="tiktok_cyan">🌊 TikTok Glow Cyan</option>
+            <option value="minimal_white">✨ Modern Minimal White</option>
+          </select>
+        </div>
+
+        <div class="config-col" style="max-width: 220px; justify-content: flex-end;">
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-primary); cursor: pointer; padding-bottom: 8px;">
+            <input type="checkbox" id="chkBurnHookBanner" checked style="accent-color: var(--accent-crimson); width: 16px; height: 16px;">
+            <span>Top Hook Banner (0–3.5s)</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Clipper Loading State -->
+      <div class="loading-state" id="clipperLoading" style="display: none;">
+        <div class="spinner"></div>
+        <p id="clipperLoadingText">Analyzing audio energy peaks, emotional climaxes, and hook retention across video timeline...</p>
+      </div>
+
+      <!-- Clipper Error State -->
+      <div class="error-banner" id="clipperError" style="display: none;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span id="clipperErrorMessage">Failed to analyze video.</span>
+      </div>
+
+      <!-- Source Video Overview Card -->
+      <div class="media-card" id="clipperSourceCard" style="display: none; margin-bottom: 24px;">
+        <div class="media-thumb-wrap">
+          <img id="clipperSourceThumb" src="" alt="Video Thumbnail">
+          <span class="media-duration" id="clipperSourceDuration">00:00</span>
+        </div>
+        <div class="media-info">
+          <div class="media-meta">
+            <span class="platform-badge" id="clipperSourceBadge">YouTube Stream</span>
+            <span class="author-name" id="clipperSourceAuthor">Channel</span>
+          </div>
+          <h2 class="media-title" id="clipperSourceTitle">Video Title</h2>
+          <p style="font-size:12px; color:var(--text-secondary); margin-top:4px;">
+            AI detected high-probability viral segments ranked by predicted engagement and hook retention.
+          </p>
+        </div>
+      </div>
+
+      <!-- Ranked Viral Clips Grid Header -->
+      <div class="viral-clips-header" id="viralClipsHeader" style="display: none;">
+        <div class="viral-clips-heading">
+          <h2>AI Detected Viral Moments</h2>
+          <p>Ranked from highest virality potential. Customize titles, subtitles, or time intervals before rendering your 9:16 reel.</p>
+        </div>
+        <span class="badge-viral-count" id="viralClipsCountBadge">6 Ranked Clips</span>
+      </div>
+
+      <!-- Viral Clips Container -->
+      <div class="viral-clips-grid" id="viralClipsContainer"></div>
+
+    </section>
+
+    <!-- TAB: TREND RADAR -->
+    <section id="tab-radar" class="tab-pane">
+      <div class="hero-strip">
+        <div class="hero-text">
+          <h1>Trend Radar & Viral Outlier Detector</h1>
+          <p>Scan real-time breaking videos, uncover viral hooks from small breakout channels, and benchmark what the algorithm is pushing right now.</p>
+        </div>
+        <div class="supported-tags">
+          <span class="tag tag-yt">YouTube Data API v3</span>
+          <span class="tag tag-ig">Real-Time Outlier Scoring</span>
+          <span class="tag tag-pin">1-Hour Quota Cache</span>
+          <span class="tag tag-emerald">Fair-Use Topic Inspiration</span>
+        </div>
+      </div>
+
+      <!-- Fair Use & Reused Content Policy Warning -->
+      <div class="radar-warning-banner" style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; display: flex; gap: 12px; align-items: flex-start;">
+        <span style="font-size: 20px; flex-shrink: 0; line-height: 1;">⚠️</span>
+        <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5;">
+          <strong style="color: #fbbf24;">Fair-Use & Creator Growth Notice:</strong> Do not download and re-upload other creators' content. YouTube demonetizes reused content, and Instagram demotes reposts. Use Trend Radar to identify breakout topics, high-converting hooks, and formatting patterns to create your own original videos.
+        </div>
+      </div>
+
+      <!-- Radar Search & Controls -->
+      <div class="omni-bar-container" style="position: relative;">
+        <div class="omni-bar">
+          <div class="omni-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+          </div>
+          <input type="text" id="radarSearchInput" placeholder="Search breakout topic (e.g. 'krishna bhajan', 'worship acoustic', 'nursery rhymes', 'productivity')..." autocomplete="off" spellcheck="false">
+          <button class="btn-primary" id="btnSearchRadar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span>Scan Radar</span>
+          </button>
+        </div>
+        <!-- Autocomplete Suggestions List -->
+        <div class="radar-suggest-dropdown" id="radarSuggestDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; margin-top: 4px; z-index: 100; max-height: 220px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,0.5);"></div>
+      </div>
+
+      <!-- Radar Filter Controls & API Key Strip -->
+      <div class="clipper-config-strip" style="align-items: center; justify-content: space-between; margin-top: 14px;">
+        <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
+          <div class="config-col" style="min-width: 140px;">
+            <label class="config-label">Region / Market</label>
+            <select id="radarRegionSelect" class="studio-select">
+              <option value="IN" selected>India (IN)</option>
+              <option value="US">United States (US)</option>
+              <option value="GB">United Kingdom (GB)</option>
+              <option value="BR">Brazil (BR)</option>
+              <option value="ID">Indonesia (ID)</option>
+              <option value="PH">Philippines (PH)</option>
+              <option value="CA">Canada (CA)</option>
+            </select>
+          </div>
+
+          <div class="config-col" style="min-width: 140px;">
+            <label class="config-label">Time Window</label>
+            <select id="radarHoursSelect" class="studio-select">
+              <option value="24">Past 24 Hours (Hottest)</option>
+              <option value="72" selected>Past 72 Hours (Sweetspot)</option>
+              <option value="168">Past 7 Days (Established)</option>
+            </select>
+          </div>
+
+          <div class="config-col" style="min-width: 160px; justify-content: flex-end;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-primary); cursor: pointer; padding-bottom: 6px;">
+              <input type="checkbox" id="radarShortsOnly" checked style="accent-color: var(--accent-crimson); width: 16px; height: 16px;">
+              <span>Shorts Only (&lt; 3 mins)</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <input type="password" id="radarApiKeyInput" placeholder="YouTube API Key (AIzaSy...)" style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; font-family: var(--font-mono); width: 220px;">
+          <button class="btn-secondary" id="btnSaveRadarApiKey" style="padding: 7px 12px; font-size: 11px;">Save Key</button>
+        </div>
+      </div>
+
+      <!-- AI & Integrations Settings Card -->
+      <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 14px 18px; margin-top: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">🤖</span>
+          <div>
+            <h4 style="font-size: 13px; font-weight: 700; color: var(--text-primary); margin: 0;">Claude AI & Social Metadata Settings</h4>
+            <p style="font-size: 11px; color: var(--text-muted); margin: 2px 0 0 0;">Optional: enhances Titles & Hashtags with Claude Haiku API. Falls back to offline engine automatically.</p>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label style="font-size: 10px; color: var(--text-secondary); font-weight: 600;">Anthropic Claude API Key</label>
+            <input type="password" id="anthropicKeyInput" placeholder="sk-ant-api03-..." style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; font-family: var(--font-mono); width: 230px;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label style="font-size: 10px; color: var(--text-secondary); font-weight: 600;">Instagram Hashtags Limit</label>
+            <input type="number" id="igLimitInput" min="1" max="30" value="5" style="padding: 7px 10px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; width: 70px; text-align: center;">
+          </div>
+          <div style="display: flex; align-items: flex-end;">
+            <button class="btn-primary" id="btnSaveAiSettings" style="padding: 8px 14px; font-size: 11px; height: 32px; margin-top: 16px;">Save AI Settings</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Radar Loading & Status -->
+      <div class="loading-state" id="radarLoading" style="display: none;">
+        <div class="spinner"></div>
+        <p id="radarLoadingText">Querying YouTube Data API v3 and evaluating viral outlier signals...</p>
+      </div>
+
+      <div class="error-banner" id="radarError" style="display: none;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span id="radarErrorMessage">Failed to scan trends.</span>
+      </div>
+
+      <!-- Radar Results Header -->
+      <div class="viral-clips-header" id="radarResultsHeader" style="display: none;">
+        <div class="viral-clips-heading">
+          <h2>Breakout Viral Outliers</h2>
+          <p>Ranked by Outlier Ratio (Views vs. Subscriber baseline), Velocity (Views/hr), and Audience Engagement.</p>
+        </div>
+        <span class="badge-viral-count" id="radarResultsCountBadge">0 Outliers Detected</span>
+      </div>
+
+      <!-- Radar Results Container -->
+      <div class="radar-results-list" id="radarResultsContainer" style="display: flex; flex-direction: column; gap: 16px; margin-bottom: 32px;"></div>
+    </section>
+
+    <!-- TAB 6: LIBRARY & STORAGE -->
+    <section id="tab-library" class="tab-pane">
+      <div class="storage-banner">
+        <div class="storage-info-col">
+          <h3>Local Storage Guard</h3>
+          <p>Keep your 8GB PC lean and fast. Temporary video frames and cache are auto-cleared, but you can purge manually anytime.</p>
+        </div>
+        <div class="storage-stat-col">
+          <div class="stat-pill">
+            <span class="stat-num" id="statDownloadsMb">0 MB</span>
+            <span class="stat-lbl">Downloads</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-num" id="statTempMb">0 MB</span>
+            <span class="stat-lbl">Temp Cache</span>
+          </div>
+          <button class="btn-secondary" id="btnCleanTempManual">Purge Temp Cache</button>
+        </div>
+      </div>
+
+      <div class="library-header">
+        <div>
+          <h2>Media Library</h2>
+          <p>Recent downloads, mastered worship audio, and rendered videos.</p>
+        </div>
+        <button class="btn-secondary" id="btnRefreshHistory">Refresh</button>
+      </div>
+
+      <div class="history-list" id="historyList"></div>
+    </section>
+
+  </main>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

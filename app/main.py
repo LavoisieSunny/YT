@@ -1,0 +1,602 @@
+import mimetypes
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.ai_music.client import CloudAIMusicClient, ensure_voice_samples_in_background, get_voice_profiles
+from app.audio_studio.mastering import get_worship_presets, master_audio
+from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper_temp, render_viral_clip
+from app.metadata.generator import generate as generate_metadata
+from app.metadata.ai_titles import generate_with_ai
+from app.trends.radar import autocomplete, search_radar
+from app import jobs, ytdlp_updater
+from app.config import (
+    BASE_DIR, BUNDLE_DIR, CACHE_DIR, add_to_history, get_download_dir, get_history, get_settings, save_settings,
+)
+from app.downloader.engine import fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
+from app.utils.ffmpeg_utils import FFmpegError, FFmpegMissing, IS_MAC, IS_WIN, ffmpeg_available, find_binary
+from app.video_studio.engine import (
+    assemble_kids_rhyme_video, assemble_music_video, clean_temp_storage, generate_ai_scene_image,
+    generate_kids_narrator_speech, generate_kids_scene_image, get_kids_styles, get_storage_stats,
+    get_temp_dir, trim_media_file,
+)
+
+app = FastAPI(title="ReelCraft Studio - Creator Media Engine", version="1.1.0")
+
+# Blocks DNS-rebinding: a malicious web page cannot talk to this local server through a rebinding hostname.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+# NOTE: every endpoint below is a plain `def`, not `async def`.  FastAPI runs those in a worker thread.
+# The old `async def` + blocking ffmpeg/yt-dlp calls froze the WHOLE server (progress polling, history,
+# even the page itself) for the duration of every render.
+
+# ------------------------------------------------------------------ request models
+class ProbeRequest(BaseModel):
+    url: str
+
+
+class DownloadRequest(BaseModel):
+    url: str
+    format_id: str
+    custom_dir: Optional[str] = None
+
+
+class OpenFileRequest(BaseModel):
+    filepath: str
+
+
+class TransformRequest(BaseModel):
+    audio_path: str
+    profile_id: str
+    pitch_shift: int = 0
+    lyrics: Optional[str] = ""
+    background: bool = False
+
+
+class MasterWorshipRequest(BaseModel):
+    audio_path: str
+    preset_id: str = "cathedral_worship"
+    add_choir: bool = True
+    target_lufs: float = -14.0
+    output_format: str = "mp3"
+    background: bool = False
+
+
+class GenerateSceneRequest(BaseModel):
+    prompt: str
+    aspect_ratio: str = "9:16"
+
+
+class CreateVideoRequest(BaseModel):
+    image_paths: List[str]
+    audio_path: str
+    aspect_ratio: str = "9:16"
+    max_duration: Optional[float] = None
+    audio_start_time: float = 0.0
+    audio_end_time: Optional[float] = None
+    background: bool = False
+
+
+class TrimMediaRequest(BaseModel):
+    filepath: str
+    start_time: float
+    end_time: float
+    precise: bool = True          # False = stream copy (instant, lossless, keyframe-snapped)
+    background: bool = False
+
+
+class GenerateKidsSceneRequest(BaseModel):
+    prompt: str
+    style_id: str = "3d_pixar"
+    aspect_ratio: str = "16:9"
+
+
+class GenerateKidsVoiceoverRequest(BaseModel):
+    lyrics: str
+
+
+class CreateKidsVideoRequest(BaseModel):
+    image_paths: List[str]
+    audio_path: str
+    lyrics: Optional[str] = None
+    aspect_ratio: str = "16:9"
+    max_duration: Optional[float] = None
+    audio_start_time: float = 0.0
+    audio_end_time: Optional[float] = None
+    motion_type: str = "playful_bounce"
+    subtitle_style: str = "bubbly_yellow"
+    burn_subtitles: bool = True
+    background: bool = False
+
+
+class AnalyzeClipperRequest(BaseModel):
+    video_source: str
+    clip_duration: int = 45
+    max_clips: int = 6
+
+
+class RenderClipperRequest(BaseModel):
+    video_source: str
+    start_time: float
+    duration: float
+    reframing_mode: str = "face_track"
+    subtitle_style: str = "hormozi_yellow"
+    subtitle_text: Optional[str] = None
+    hook_title: Optional[str] = None
+    burn_hook_banner: bool = True
+    background: bool = False
+
+
+class MetadataRequest(BaseModel):
+    topic: str
+    transcript: str = ""
+    niche: str = "general"      # worship | kids | motivation | general
+    is_short: bool = True
+    extra_tags: List[str] = []
+
+
+# ------------------------------------------------------------------ helpers
+_MEDIA_EXT = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", ".mkv", ".webm", ".mov", ".m4v",
+              ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
+
+
+def _allowed_roots() -> List[Path]:
+    return [Path.home().resolve(), BASE_DIR.resolve(), get_download_dir().resolve()]
+
+
+def _safe_media_path(raw: str) -> Path:
+    """The old /api/stream-file served ANY file on disk (path=C:/Users/you/.ssh/id_rsa) to whatever page
+    asked, and the history list injected unescaped YouTube titles into the page -> a hostile video title
+    could read your files.  Now: media extensions only, and only inside your home / app / download folders."""
+    p = Path(raw).expanduser()
+    try:
+        p = p.resolve(strict=True)
+    except Exception:
+        raise HTTPException(status_code=404, detail="File not found")
+    if p.suffix.lower() not in _MEDIA_EXT or not p.is_file():
+        raise HTTPException(status_code=403, detail="Only media files can be accessed")
+    if not any(p == r or r in p.parents for r in _allowed_roots()):
+        raise HTTPException(status_code=403, detail="File is outside the allowed folders")
+    return p
+
+
+def _reveal(path: Path, select: bool) -> None:
+    """Cross-platform, no shell string (the old f'explorer \"{path}\"' was Windows-only and shell-injectable)."""
+    if IS_WIN:
+        subprocess.Popen(["explorer", f"/select,{path}"] if select else ["explorer", str(path)])
+    elif IS_MAC:
+        subprocess.Popen(["open", "-R", str(path)] if select else ["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent if select else path)])
+
+
+def _resolve_audio(raw: str, what: str = "audio") -> str:
+    raw = (raw or "").strip().strip('"')
+    if raw.lower().startswith(("http://", "https://")):
+        try:
+            return fetch_direct_audio_stream(raw)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to fetch {what} from URL: {e}")
+    if not os.path.exists(raw):
+        raise HTTPException(status_code=400, detail=f"{what.capitalize()} file not found on disk")
+    return raw
+
+
+def _fail(e: Exception, code: int = 500):
+    if isinstance(e, HTTPException):
+        raise e
+    if isinstance(e, FFmpegMissing):
+        raise HTTPException(status_code=503, detail=str(e))
+    raise HTTPException(status_code=code, detail=str(e))
+
+
+def _history(kind_id: str, title: str, author: str, thumb: str, fmt: str, path: Path, url: str) -> None:
+    add_to_history({
+        "id": f"{kind_id}_{int(time.time() * 1000)}", "title": title, "author": author, "thumbnail": thumb,
+        "format": fmt, "filepath": str(path), "filename": path.name,
+        "filesize": path.stat().st_size if path.exists() else 0, "timestamp": time.time(), "url": url,
+    })
+
+
+def _stream_url(p: str) -> str:
+    from urllib.parse import quote
+    return f"/api/stream-file?path={quote(os.path.abspath(p))}"
+
+
+# ------------------------------------------------------------------ health
+@app.get("/api/health")
+def api_health():
+    def has(mod):
+        try:
+            __import__(mod)
+            return True
+        except Exception:
+            return False
+    return {
+        "ffmpeg": ffmpeg_available(), "ffmpeg_path": find_binary("ffmpeg"),
+        "opencv": has("cv2"), "faster_whisper": has("faster_whisper"), "edge_tts": has("edge_tts"),
+        "pywin32": has("win32com"), "demucs": has("demucs"), "platform": sys.platform,
+    }
+
+
+# ------------------------------------------------------------------ downloader
+@app.post("/api/probe")
+def api_probe(req: ProbeRequest):
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Please enter a valid URL.")
+    try:
+        return probe_url(url)
+    except Exception as e:
+        _fail(e, 400)
+
+
+@app.post("/api/download")
+def api_download(req: DownloadRequest):
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Invalid URL")
+    try:
+        return {"job_id": start_download_job(url, req.format_id, req.custom_dir), "status": "started"}
+    except Exception as e:
+        _fail(e, 400)
+
+
+@app.get("/api/progress/{job_id}")
+def api_progress(job_id: str):
+    status = get_job_status(job_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return status
+
+
+@app.get("/api/history")
+def api_history():
+    return get_history()
+
+
+# ------------------------------------------------------------------ system
+@app.get("/api/settings")
+def api_get_settings():
+    s = get_settings()
+    for k in ("youtube_api_key", "anthropic_api_key"):
+        s[k + "_set"] = bool(s.get(k))
+        s[k] = ""
+    return s
+
+
+@app.post("/api/settings")
+def api_save_settings(req: dict):
+    try:
+        return {"status": "saved", "settings": save_settings(req)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ------------------------------------------------------------------ background jobs
+@app.get("/api/jobs/{job_id}")
+def api_job(job_id: str):
+    j = jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    return j
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def api_job_cancel(job_id: str):
+    return {"cancelled": jobs.cancel(job_id)}
+
+
+@app.get("/api/system/storage")
+def api_storage_stats():
+    return get_storage_stats(BASE_DIR, get_download_dir())
+
+
+@app.post("/api/system/clean-temp")
+def api_clean_temp():
+    freed = clean_temp_storage(BASE_DIR) + clean_clipper_temp(BASE_DIR)
+    if CACHE_DIR.exists():                                   # stream_*.mp3 cache was never cleaned before
+        for f in CACHE_DIR.glob("stream_*"):
+            try:
+                freed += f.stat().st_size
+                f.unlink()
+            except Exception:
+                pass
+    return {"status": "cleaned", "freed_mb": round(freed / (1024 * 1024), 2),
+            "stats": get_storage_stats(BASE_DIR, get_download_dir())}
+
+
+@app.post("/api/open-folder")
+def api_open_folder():
+    folder = get_download_dir()
+    _reveal(folder, select=False)
+    return {"status": "opened", "folder": str(folder)}
+
+
+@app.post("/api/open-file")
+def api_open_file(req: OpenFileRequest):
+    p = _safe_media_path(req.filepath)
+    _reveal(p, select=True)
+    return {"status": "opened"}
+
+
+@app.get("/api/stream-file")
+def api_stream_file(path: str):
+    p = _safe_media_path(path)
+    media_type = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+    return FileResponse(str(p), media_type=media_type)
+
+
+# ------------------------------------------------------------------ worship audio
+@app.get("/api/audio/worship-presets")
+def api_worship_presets():
+    return get_worship_presets()
+
+
+@app.post("/api/audio/master-worship")
+def api_master_worship(req: MasterWorshipRequest):
+    input_path = _resolve_audio(req.audio_path)
+    out_dir = get_download_dir() / "Worship_Masters"
+
+    def work():
+        try:
+            mastered = Path(master_audio(input_path, out_dir, req.preset_id, req.add_choir, req.target_lufs, req.output_format))
+            _history("master", mastered.name, "Worship Audio Studio",
+                     "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600",
+                     f"{mastered.suffix[1:]}_worship_master", mastered, req.audio_path)
+            return {"status": "success", "filepath": str(mastered), "filename": mastered.name,
+                    "stream_url": _stream_url(str(mastered))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Master worship audio")} if req.background else work()
+
+
+# ------------------------------------------------------------------ voice presets
+@app.get("/api/ai/profiles")
+def api_ai_profiles():
+    return get_voice_profiles()
+
+
+@app.post("/api/ai/transform")
+def api_ai_transform(req: TransformRequest):
+    src = _resolve_audio(req.audio_path)
+    out_dir = get_download_dir() / "AI_Covers"
+    client = CloudAIMusicClient()
+
+    def work():
+        try:
+            stems = client.separate_stems_cloud(src, out_dir / "stems")
+            new_song = client.transform_voice(stems["vocals"], stems["instrumental"], req.profile_id,
+                                              req.pitch_shift, req.lyrics or "", out_dir)
+            return {"status": "success", "filepath": new_song, "filename": Path(new_song).name,
+                    "stem_method": stems.get("method"), "stream_url": _stream_url(new_song)}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Voice transform")} if req.background else work()
+
+
+# ------------------------------------------------------------------ worship video
+@app.post("/api/video/generate-scene")
+def api_generate_scene(req: GenerateSceneRequest):
+    out_img = get_temp_dir(BASE_DIR) / f"scene_{int(time.time() * 1000)}.jpg"
+    try:
+        path = generate_ai_scene_image(req.prompt, req.aspect_ratio, out_img)
+        return {"status": "success", "image_path": path, "filename": out_img.name}
+    except Exception as e:
+        _fail(e)
+
+
+@app.post("/api/video/create")
+def api_create_video(req: CreateVideoRequest):
+    if not req.image_paths:
+        raise HTTPException(status_code=400, detail="At least 1 scene image is required")
+    audio_path = _resolve_audio(req.audio_path, "song")          # FIX: resolved path is now what gets used
+    for p in req.image_paths:
+        if not os.path.exists(p):
+            raise HTTPException(status_code=400, detail=f"Scene image missing: {p}")
+    out_dir = get_download_dir() / "Worship_Videos"
+    slug = "Shorts_9x16" if req.aspect_ratio == "9:16" else "Widescreen_16x9"
+    out_video = out_dir / f"JesusEdit_{slug}_{int(time.time())}.mp4"
+
+    def work():
+        try:
+            final = Path(assemble_music_video(req.image_paths, audio_path, out_video, req.aspect_ratio,
+                                              req.max_duration, req.audio_start_time, req.audio_end_time))
+            _history("video", final.name, "AI Video Studio", "https://images.unsplash.com/photo-1544816155-12df9643f363?w=600",
+                     f"mp4_{req.aspect_ratio}", final, "local://ai-video")
+            return {"status": "success", "filepath": str(final), "filename": final.name, "stream_url": _stream_url(str(final))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Worship video assemble")} if req.background else work()
+
+
+# ------------------------------------------------------------------ trimmer
+@app.post("/api/media/trim")
+def api_trim_media(req: TrimMediaRequest):
+    src = _safe_media_path(req.filepath)
+    if req.end_time <= req.start_time or req.start_time < 0:
+        raise HTTPException(status_code=400, detail="End time must be greater than start time")
+    out_dir = get_download_dir() / "Trimmed_Cuts"
+    out_path = out_dir / f"{src.stem}_cut_{int(req.start_time)}s_to_{int(req.end_time)}s{src.suffix}"
+
+    def work():
+        try:
+            final = Path(trim_media_file(str(src), req.start_time, req.end_time, out_path, req.precise))
+            _history("trim", final.name, "Precision Media Cutter", "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=600",
+                     f"cut_{final.suffix[1:]}", final, f"local://{final.name}")
+            return {"status": "success", "filepath": str(final), "filename": final.name,
+                    "duration": round(req.end_time - req.start_time, 2), "stream_url": _stream_url(str(final))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Trim media")} if req.background else work()
+
+
+# ------------------------------------------------------------------ kids
+@app.get("/api/kids/styles")
+def api_kids_styles():
+    return get_kids_styles()
+
+
+@app.post("/api/kids/generate-scene")
+def api_kids_generate_scene(req: GenerateKidsSceneRequest):
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Scene prompt is required")
+    out_path = get_download_dir() / "Kids_Scenes" / f"KidsScene_{req.style_id}_{int(time.time() * 1000)}.jpg"
+    try:
+        saved = generate_kids_scene_image(prompt, req.style_id, req.aspect_ratio, out_path)
+        return {"status": "success", "filepath": saved, "filename": out_path.name, "stream_url": _stream_url(saved)}
+    except Exception as e:
+        _fail(e)
+
+
+@app.post("/api/kids/generate-voiceover")
+def api_kids_generate_voiceover(req: GenerateKidsVoiceoverRequest):
+    lyrics = req.lyrics.strip()
+    if not lyrics:
+        raise HTTPException(status_code=400, detail="Poem lyrics or storyline text is required")
+    out_path = get_download_dir() / "Kids_Voiceovers" / f"KidsNarrator_{int(time.time())}.mp3"
+    try:
+        saved = generate_kids_narrator_speech(lyrics, out_path)
+        return {"status": "success", "filepath": saved, "filename": out_path.name, "stream_url": _stream_url(saved)}
+    except Exception as e:
+        _fail(e)
+
+
+@app.post("/api/kids/create-video")
+def api_kids_create_video(req: CreateKidsVideoRequest):
+    if not req.image_paths:
+        raise HTTPException(status_code=400, detail="At least 1 scene image is required")
+    audio_path = _resolve_audio(req.audio_path, "soundtrack")
+    for p in req.image_paths:
+        if not os.path.exists(p):
+            raise HTTPException(status_code=400, detail=f"Scene image missing: {p}")
+    slug = "Shorts_9x16" if req.aspect_ratio == "9:16" else "Widescreen_16x9"
+    out_video = get_download_dir() / "Kids_Rhymes" / f"KidsRhyme_{slug}_{int(time.time())}.mp4"
+
+    def work():
+        try:
+            final = Path(assemble_kids_rhyme_video(
+                req.image_paths, audio_path, out_video, req.lyrics, req.aspect_ratio, req.max_duration,
+                req.audio_start_time, req.audio_end_time, req.motion_type, req.subtitle_style, req.burn_subtitles))
+            _history("kids_video", final.name, "Kids Rhyme & Story Studio",
+                     "https://images.unsplash.com/photo-1596461404969-9ae70f2830c1?w=600",
+                     f"mp4_kids_{req.aspect_ratio}", final, "local://kids-rhyme-video")
+            return {"status": "success", "filepath": str(final), "filename": final.name, "stream_url": _stream_url(str(final))}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Kids video assemble")} if req.background else work()
+
+
+# ------------------------------------------------------------------ clipper
+@app.post("/api/clipper/analyze")
+def api_clipper_analyze(req: AnalyzeClipperRequest):
+    source = req.video_source.strip()
+    if not source:
+        raise HTTPException(status_code=400, detail="Please enter a YouTube URL or local video filepath.")
+    try:
+        return analyze_long_video_for_viral_clips(source, req.clip_duration, req.max_clips)
+    except Exception as e:
+        _fail(e)
+
+
+@app.post("/api/clipper/render")
+def api_clipper_render(req: RenderClipperRequest):
+    source = req.video_source.strip()
+    if not source:
+        raise HTTPException(status_code=400, detail="Video source is required.")
+    ts = int(time.time() * 1000)
+    out_path = get_download_dir() / "Viral_Clips" / f"ViralReel_9x16_{ts}.mp4"
+    notes: List[str] = []
+
+    def work():
+        try:
+            clip = Path(render_viral_clip(source, req.start_time, req.duration, req.reframing_mode, req.subtitle_style,
+                                          req.subtitle_text, req.hook_title, req.burn_hook_banner, out_path, BASE_DIR, notes))
+            _history("clipper", req.hook_title or clip.name, "Viral Shorts & Reels Clipper",
+                     "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600", "mp4_9x16_reel", clip, source)
+            transcript, clean_notes = "", []
+            for n in notes:
+                if n.startswith("Transcript: "):
+                    transcript = n[len("Transcript: "):]
+                else:
+                    clean_notes.append(n)
+            return {"status": "success", "filepath": str(clip), "filename": clip.name,
+                    "stream_url": _stream_url(str(clip)), "notes": clean_notes, "transcript": transcript}
+        except Exception as e:
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Clip render")} if req.background else work()
+
+
+# ------------------------------------------------------------------ metadata
+@app.post("/api/metadata/generate")
+def api_metadata(req: MetadataRequest):
+    settings = get_settings()
+    ig_limit = int(settings.get("ig_hashtag_limit", 5))
+    api_key = settings.get("anthropic_api_key", "").strip()
+    return generate_with_ai(api_key, req.topic, req.transcript, req.niche, req.is_short, req.extra_tags, ig_limit=ig_limit)
+
+
+# ------------------------------------------------------------------ trends
+@app.get("/api/trends/search")
+def api_trends(q: str, region: str = "IN", hours: int = 72, shorts_only: bool = True):
+    key = get_settings().get("youtube_api_key", "")
+    if not key:
+        raise HTTPException(400, "Add your YouTube API key in Settings first.")
+    try:
+        return search_radar(key, q, region, hours, shorts_only, 25, CACHE_DIR)
+    except Exception as e:
+        _fail(e)
+
+
+@app.get("/api/trends/suggest")
+def api_suggest(q: str):
+    try:
+        return autocomplete(q)
+    except Exception:
+        return []
+
+
+# ------------------------------------------------------------------ system / updater
+@app.get("/api/system/ytdlp")
+def api_ytdlp_status():
+    return ytdlp_updater.status()
+
+
+@app.post("/api/system/ytdlp/update")
+def api_ytdlp_update():
+    try:
+        return ytdlp_updater.update()
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
+# ------------------------------------------------------------------ static
+static_dir = BUNDLE_DIR / "app" / "static"
+if static_dir.exists():
+    ensure_voice_samples_in_background(static_dir)
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+
+@app.get("/")
+def root():
+    index_file = static_dir / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
+    return {"message": "ReelCraft Studio API is active."}

@@ -1,0 +1,11 @@
+.app_data/
+downloads/
+.studio_temp/
+.clipper_temp/
+dist/
+build/
+*.mp4
+*.mp3
+*.wav
+__pycache__/
+yt_dlp_base.zip
