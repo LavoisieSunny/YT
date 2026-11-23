@@ -8,10 +8,12 @@ import urllib.parse
 import subprocess
 import logging
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import requests
 
 from app import jobs
+from app.safety import check_kids_prompt
+from app.utils.sync_tools import scene_durations
 from app.utils.ffmpeg_utils import (
     FFmpegError, run_ffmpeg, heavy_job, probe_duration, ffmpeg_threads, find_font,
     filter_path, strip_emoji, wrap_text, write_text_file, safe_unlink, probe,
@@ -185,11 +187,14 @@ def _render_image_clip(image_path: str, duration: float, motion: str, aspect_rat
     out_clip.parent.mkdir(parents=True, exist_ok=True)
     w, h = _canvas(aspect_ratio)
     frames = max(1, int(round(duration * FPS)))
-    vf = _motion_vf(motion, w, h, frames) + "," + look + ",format=yuv420p"
+    fade_filter = f"fade=t=in:st=0:d=0.3,fade=t=out:st={max(0.0, duration - 0.3):.2f}:d=0.3" if duration >= 0.8 else ""
+    vf_parts = [_motion_vf(motion, w, h, frames), look]
+    if fade_filter:
+        vf_parts.append(fade_filter)
+    vf_parts.append("format=yuv420p")
+    vf = ",".join(vf_parts)
     if subtitle_filter:
         vf += "," + subtitle_filter
-    # veryfast/crf20 (was ultrafast/crf19): the final mux is a stream copy, so these clips ARE the final
-    # picture quality - ultrafast made the finished video 2-3x bigger for no visual gain.
     run_ffmpeg([
         "-loop", "1", "-framerate", str(FPS), "-i", image_path, "-vf", vf,
         "-frames:v", str(frames), "-r", str(FPS),
@@ -213,15 +218,18 @@ def _audio_window(audio_path: str, start: float, end: Optional[float], max_durat
 
 def _assemble(image_paths: List[str], audio_path: str, out_video: Path, aspect_ratio: str,
               start: float, end: Optional[float], max_duration: Optional[float],
-              make_clip, tag: str) -> str:
+              make_clip, tag: str, durations: Optional[List[float]] = None) -> str:
     out_video.parent.mkdir(parents=True, exist_ok=True)
-    # FIX: temp dir was output_video_path.parent.parent -> with a custom download folder (e.g. D:\Videos)
-    # temp files went to D:\ and "Clean cache" (which scans BASE_DIR/.studio_temp) never found them.
     temp_dir = get_temp_dir(BASE_DIR)
 
-    total = _audio_window(audio_path, start, end, max_duration)
     n = max(1, len(image_paths))
-    scene_dur = total / n
+    if durations and len(durations) == n:
+        total = sum(durations)
+        scene_durs = durations
+    else:
+        total = _audio_window(audio_path, start, end, max_duration)
+        scene_durs = [total / n] * n
+
     stamp = int(time.time() * 1000)
     clips: List[Path] = []
     concat_txt = temp_dir / f"concat_{tag}_{stamp}.txt"
@@ -230,15 +238,15 @@ def _assemble(image_paths: List[str], audio_path: str, out_video: Path, aspect_r
         try:
             for i, img in enumerate(image_paths):
                 clip = temp_dir / f"{tag}_{i}_{stamp}.mp4"
+                dur_i = scene_durs[i]
                 with jobs.span(i / n * 90, (i + 1) / n * 90):
-                    make_clip(i, img, scene_dur, clip)
+                    make_clip(i, img, dur_i, clip)
                 clips.append(clip)
 
             with open(concat_txt, "w", encoding="utf-8") as f:
                 for c in clips:
                     f.write(f"file '{c.resolve().as_posix()}'\n")
 
-            # -ss/-t placed before the audio -i apply to the audio input only.
             with jobs.span(90, 100):
                 run_ffmpeg([
                     "-f", "concat", "-safe", "0", "-i", str(concat_txt),
@@ -259,9 +267,22 @@ _WORSHIP_LOOK = "eq=contrast=1.05:brightness=0.01:saturation=1.08"
 _WORSHIP_MOTIONS = ["zoom_in", "zoom_out", "pan_right", "subtle_pulse"]
 
 
+def overlay_filter(text_file: Path, duration: float, fontsize: int = 56, y: str = "(h-text_h)/2", fade: float = 0.6) -> str:
+    alpha = f"if(lt(t,{fade}),t/{fade},if(gt(t,{duration - fade:.2f}),({duration:.2f}-t)/{fade},1))"
+    font = filter_path(find_font())
+    tfile = filter_path(text_file)
+    return (
+        f"drawtext=fontfile='{font}':textfile='{tfile}':reload=0:expansion=none:"
+        f"fontsize={fontsize}:fontcolor=white:borderw=3:bordercolor=black@0.7:line_spacing=14:"
+        f"box=1:boxcolor=black@0.35:boxborderw=24:x=(w-text_w)/2:y={y}:alpha='{alpha}'"
+    )
+
+
 def create_cinematic_motion_clip(image_path: str, duration: float, motion_type: str,
-                                 aspect_ratio: str, output_clip_path: Path) -> str:
-    return _render_image_clip(image_path, duration, motion_type, aspect_ratio, output_clip_path, _WORSHIP_LOOK)
+                                 aspect_ratio: str, output_clip_path: Path,
+                                 subtitle_filter: Optional[str] = None) -> str:
+    look = _WORSHIP_LOOK if not subtitle_filter else _WORSHIP_LOOK + ",eq=brightness=-0.08"
+    return _render_image_clip(image_path, duration, motion_type, aspect_ratio, output_clip_path, look, subtitle_filter=subtitle_filter)
 
 
 def assemble_music_video(
@@ -272,12 +293,28 @@ def assemble_music_video(
     max_duration: Optional[float] = None,
     audio_start_time: float = 0.0,
     audio_end_time: Optional[float] = None,
+    overlays: Optional[List[str]] = None,
 ) -> str:
-    def make(i, img, dur, clip):
-        create_cinematic_motion_clip(img, dur, _WORSHIP_MOTIONS[i % len(_WORSHIP_MOTIONS)], aspect_ratio, clip)
+    temp_dir = get_temp_dir(BASE_DIR)
+    text_files: List[Path] = []
+    try:
+        def make(i, img, dur, clip):
+            sub_filter = None
+            if overlays and i < len(overlays) and overlays[i].strip():
+                clean_txt = strip_emoji(overlays[i].strip())
+                wrapped = "\n".join(wrap_text(clean_txt, 30))
+                tf = temp_dir / f"overlay_{int(time.time() * 1000)}_{i}.txt"
+                write_text_file(tf, wrapped)
+                text_files.append(tf)
+                h = 1920 if aspect_ratio == "9:16" else 1080
+                sub_filter = overlay_filter(tf, dur, fontsize=int(h * 0.035))
+            create_cinematic_motion_clip(img, dur, _WORSHIP_MOTIONS[i % len(_WORSHIP_MOTIONS)], aspect_ratio, clip, subtitle_filter=sub_filter)
 
-    return _assemble(image_paths, audio_path, output_video_path, aspect_ratio,
-                     audio_start_time, audio_end_time, max_duration, make, "clip")
+        return _assemble(image_paths, audio_path, output_video_path, aspect_ratio,
+                         audio_start_time, audio_end_time, max_duration, make, "clip")
+    finally:
+        for tf in text_files:
+            safe_unlink(tf)
 
 
 # ============================================================================
@@ -318,14 +355,19 @@ KIDS_STYLE_PRESETS = {
 def get_kids_styles() -> Dict[str, Any]:
     return KIDS_STYLE_PRESETS
 
-def generate_kids_scene_image(prompt: str, style_id: str, aspect_ratio: str, output_path: Path) -> str:
+def generate_kids_scene_image(prompt: str, style_id: str, aspect_ratio: str, output_path: Path,
+                              character: str = "", seed: Optional[int] = None) -> str:
     """
     Generates a child-friendly, cartoon/3D scene via Cloud FLUX.1.
     Zero local RAM usage: streamed directly to disk.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    checked_prompt = check_kids_prompt(prompt)
     style = KIDS_STYLE_PRESETS.get(style_id, KIDS_STYLE_PRESETS["3d_pixar"])
-    kids_prompt = f"{style['prompt_prefix']}, {prompt}, high detail, child friendly, beautiful composition, masterpiece"
+    if character:
+        kids_prompt = f"{style['prompt_prefix']}, {character}, {checked_prompt}, high detail, child friendly, beautiful composition, masterpiece"
+    else:
+        kids_prompt = f"{style['prompt_prefix']}, {checked_prompt}, high detail, child friendly, beautiful composition, masterpiece"
     encoded = urllib.parse.quote(kids_prompt)
 
     if aspect_ratio == "9:16":
@@ -333,11 +375,15 @@ def generate_kids_scene_image(prompt: str, style_id: str, aspect_ratio: str, out
     else: # 16:9
         width, height = 1344, 768
 
-    seed = random.randint(1000, 999999)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={seed}"
+    img_seed = seed if seed is not None else random.randint(1000, 999999)
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={img_seed}"
     return _download_image(url, output_path)
 
-def generate_kids_narrator_speech(text: str, output_path: Path) -> str:
+
+VOICES = {"en": "en-US-AnaNeural", "hi": "hi-IN-SwaraNeural"}
+
+
+def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en") -> str:
     """
     Cheerful narrator voice.  Engines, in order:
       1. edge-tts (pip install edge-tts) - neural child-friendly voice, any OS, needs internet.
@@ -351,6 +397,7 @@ def generate_kids_narrator_speech(text: str, output_path: Path) -> str:
         raise ValueError("No narration text.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     errors = []
+    voice_name = VOICES.get(lang, VOICES["en"])
 
     # --- 1. edge-tts
     try:
@@ -358,7 +405,7 @@ def generate_kids_narrator_speech(text: str, output_path: Path) -> str:
         import edge_tts  # type: ignore
 
         async def _go():
-            comm = edge_tts.Communicate(text, "en-US-AnaNeural", rate="-5%", pitch="+4Hz")
+            comm = edge_tts.Communicate(text, voice_name, rate="-5%", pitch="+4Hz")
             await comm.save(str(output_path.with_suffix(".tts.mp3")))
 
         asyncio.run(_go())
@@ -401,6 +448,51 @@ def generate_kids_narrator_speech(text: str, output_path: Path) -> str:
 
     raise RuntimeError("No speech engine available (" + "; ".join(errors) + "). "
                        "Run: pip install edge-tts   (works on every OS, needs internet).")
+
+
+def build_synced_narration(lines: List[str], n_scenes: int, out_mp3: Path, gap: float = 0.35) -> Tuple[List[float], List[List[int]]]:
+    temp = get_temp_dir(BASE_DIR)
+    stamp = int(time.time() * 1000)
+    sil = temp / f"sil_{stamp}.wav"
+    run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", str(gap), str(sil)], what="Silence")
+    wavs, durs = [], []
+    lst = temp / f"list_{stamp}.txt"
+    try:
+        for i, line in enumerate(lines):
+            mp3 = temp / f"line_{stamp}_{i}.mp3"
+            generate_kids_narrator_speech(line, mp3)
+            wav = temp / f"line_{stamp}_{i}.wav"
+            run_ffmpeg(["-i", str(mp3), "-ar", "44100", "-ac", "1", str(wav)], what="Normalise line")
+            safe_unlink(mp3)
+            wavs.append(wav)
+            durs.append(probe_duration(str(wav)))
+        lst.write_text("".join(f"file '{w.resolve().as_posix()}'\nfile '{sil.resolve().as_posix()}'\n" for w in wavs), encoding="utf-8")
+        out_mp3.parent.mkdir(parents=True, exist_ok=True)
+        run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(lst), "-ar", "44100", "-ac", "1", "-b:a", "192k", str(out_mp3)], what="Join narration")
+        scene_durs, groups = scene_durations(durs, n_scenes, gap=gap)
+        return scene_durs, groups
+    finally:
+        safe_unlink(sil, lst, *wavs)
+
+
+def mix_voice_music(voice: str, music: str, out_mp3: str, music_gain: float = 0.35) -> str:
+    dur = probe_duration(voice)
+    run_ffmpeg([
+        "-i", voice, "-stream_loop", "-1", "-i", music,
+        "-filter_complex",
+        f"[0:a]asplit[vsc][vmix];[1:a]volume={music_gain}[m];"
+        "[m][vsc]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[duck];"
+        "[vmix][duck]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[o]",
+        "-map", "[o]", "-t", f"{dur + 0.5:.2f}", "-b:a", "192k", out_mp3,
+    ], what="Mix voice + music", expected=dur)
+    return out_mp3
+
+
+def repeat_video(src: str, target_minutes: float, out: str) -> str:
+    length = probe_duration(src)
+    n = max(1, math.ceil(target_minutes * 60 / length))
+    run_ffmpeg(["-stream_loop", str(n - 1), "-i", src, "-c", "copy", out], what="Repeat video")
+    return out
 
 
 _KIDS_LOOK = "eq=contrast=1.08:brightness=0.02:saturation=1.20"
@@ -448,15 +540,17 @@ def assemble_kids_rhyme_video(
     motion_type: str = "playful_bounce",
     subtitle_style: str = "bubbly_yellow",
     burn_subtitles: bool = True,
+    durations: Optional[List[float]] = None,
+    groups: Optional[List[List[int]]] = None,
 ) -> str:
     lines = [ln.strip() for ln in (lyrics or "").splitlines() if ln.strip()] if (lyrics and burn_subtitles) else []
     n = max(1, len(image_paths))
 
     def caption_for(i: int) -> Optional[str]:
-        # FIX: old code used lines[i % len(lines)] -> with more lines than scenes the extra lyrics were never
-        # shown, with fewer lines they repeated from the top.  Now lines are spread evenly over the scenes.
         if not lines:
             return None
+        if groups and i < len(groups):
+            return "\n".join(lines[j] for j in groups[i] if j < len(lines))
         L = len(lines)
         a = i * L // n
         b = max((i + 1) * L // n, a + 1)
@@ -466,7 +560,7 @@ def assemble_kids_rhyme_video(
         create_kids_motion_clip(img, dur, motion_type, aspect_ratio, clip, caption_for(i), subtitle_style)
 
     return _assemble(image_paths, audio_path, output_video_path, aspect_ratio,
-                     audio_start_time, audio_end_time, max_duration, make, "kids")
+                     audio_start_time, audio_end_time, max_duration, make, "kids", durations=durations)
 
 
 # ============================================================================

@@ -461,7 +461,17 @@
               <div style="display:flex; gap:6px; margin-top:8px;">
                 <button class="btn-secondary" id="btnSetVideoAudioStartCurrent" style="font-size:11px; padding:4px 8px;">📌 Set Start to Current Playhead</button>
                 <button class="btn-secondary" id="btnPreviewVideoAudioCut" style="font-size:11px; padding:4px 8px;">▶ Preview Audio Cut</button>
+                <button class="btn-secondary" id="btnSuggestChorus" style="font-size:11px; padding:4px 8px;">🔥 Suggest Best 30s</button>
               </div>
+            </div>
+            <div class="form-group" style="margin-top: 10px;">
+              <label>Music Rights & Permission (Worship License Check)</label>
+              <select id="worshipMusicSource" class="studio-select" style="width:100%; padding:8px 12px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-family:inherit; font-size:12px;">
+                <option value="own" selected>My own original music</option>
+                <option value="licensed">Licensed (I hold commercial license)</option>
+                <option value="public_domain">Public Domain / Hymn</option>
+                <option value="unknown">Unknown (Warning: risk of Content ID claims)</option>
+              </select>
             </div>
           </div>
 
@@ -607,9 +617,11 @@
 
           <!-- Scene Generator Prompt Box -->
           <div class="form-group">
-            <label>Generate Kids Scene (Cloud FLUX.1 Engine - 0MB RAM)</label>
+            <label>Consistent Character Description (Repeated in every prompt for consistency)</label>
+            <input type="text" id="kidsCharacterInput" placeholder="e.g. A small cute white lamb with a red scarf, big eyes, 3D Pixar style" style="width:100%; padding:8px 12px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-family:inherit; font-size:12px; margin-bottom:8px;">
+            <label>Scene Action / Background (Cloud FLUX.1 Engine - 0MB RAM)</label>
             <div class="scene-prompt-box">
-              <input type="text" id="kidsScenePromptInput" placeholder="e.g. Cute smiling baby star sitting on a soft cloud, singing nursery rhyme...">
+              <input type="text" id="kidsScenePromptInput" placeholder="e.g. Sitting on a soft fluffy cloud, singing nursery rhyme...">
               <button class="btn-secondary" id="btnGenerateKidsSceneImg">Generate Scene</button>
             </div>
           </div>
@@ -674,6 +686,16 @@
               <input type="text" id="kidsAudioPathInput" placeholder="Paste YouTube link (song/nursery rhyme) or file path...">
               <button class="btn-secondary" id="btnPasteKidsAudioUrl">Paste Link</button>
               <button class="btn-secondary" id="btnPickLastAudioKids">Use Last Audio</button>
+            </div>
+          </div>
+
+          <div class="form-group" style="display:flex; gap:8px; align-items:center;">
+            <div style="flex:1;">
+              <label>Narrator Voice Language</label>
+              <select id="kidsVoiceLang" class="studio-select" style="width:100%; padding:6px 10px; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-family:inherit; font-size:12px;">
+                <option value="en" selected>English Storyteller</option>
+                <option value="hi">Hindi Storyteller</option>
+              </select>
             </div>
           </div>
 
@@ -841,9 +863,20 @@
           <label class="config-label">Viral Animated Subtitles</label>
           <select id="clipperSubtitleStyle" class="studio-select">
             <option value="hormozi_yellow" selected>🔥 Hormozi Viral Yellow (High CTR)</option>
+            <option value="karaoke_yellow">🎤 Karaoke Dynamic Yellow</option>
+            <option value="karaoke_green">🎤 Karaoke Dynamic Green</option>
             <option value="mrbeast_green">⚡ MrBeast Neon Green</option>
             <option value="tiktok_cyan">🌊 TikTok Glow Cyan</option>
             <option value="minimal_white">✨ Modern Minimal White</option>
+          </select>
+        </div>
+
+        <div class="config-col">
+          <label class="config-label">Source Rights & Permission</label>
+          <select id="clipperSourcePermission" class="studio-select">
+            <option value="own" selected>Source: My own video</option>
+            <option value="licensed">I have permission / licence</option>
+            <option value="not_sure">Not sure (risk of strikes)</option>
           </select>
         </div>
 

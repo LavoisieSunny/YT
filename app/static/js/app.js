@@ -956,7 +956,8 @@ document.addEventListener('DOMContentLoaded', () => {
           aspect_ratio: currentAspectRatio,
           max_duration: maxDur,
           audio_start_time: startSec,
-          audio_end_time: endSec
+          audio_end_time: endSec,
+          channel: currentChannel()
         })
       });
 
@@ -1011,6 +1012,40 @@ document.addEventListener('DOMContentLoaded', () => {
   const trimWorshipVidStart = document.getElementById('trimWorshipVidStart');
   const trimWorshipVidEnd = document.getElementById('trimWorshipVidEnd');
   const trimWorshipVidStatus = document.getElementById('trimWorshipVidStatus');
+
+  const btnSuggestChorus = document.getElementById('btnSuggestChorus');
+  if (btnSuggestChorus) {
+    btnSuggestChorus.addEventListener('click', async () => {
+      const audioPath = videoAudioPathInput.value.trim();
+      if (!audioPath) {
+        alert("Please paste or select a song/audio track first!");
+        return;
+      }
+      btnSuggestChorus.disabled = true;
+      btnSuggestChorus.textContent = "Analyzing audio energy...";
+      try {
+        const resp = await fetch(`/api/audio/suggest-sections?path=${encodeURIComponent(audioPath)}&length=30`);
+        const data = await resp.json();
+        if (data.sections && data.sections.length > 0) {
+          const top = data.sections[0];
+          const fmt = s => {
+            const m = Math.floor(s / 60);
+            const sec = Math.floor(s % 60);
+            return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+          };
+          if (videoAudioCutStart) videoAudioCutStart.value = fmt(top.start);
+          if (videoAudioCutEnd) videoAudioCutEnd.value = fmt(top.end);
+        } else {
+          alert("Could not detect distinct chorus sections (track may be too short).");
+        }
+      } catch (e) {
+        alert("Suggest chorus error: " + e.message);
+      } finally {
+        btnSuggestChorus.disabled = false;
+        btnSuggestChorus.textContent = "🔥 Suggest Best 30s";
+      }
+    });
+  }
 
   if (btnTrimWorshipVideo) {
     btnTrimWorshipVideo.addEventListener('click', async () => {
@@ -1290,13 +1325,15 @@ document.addEventListener('DOMContentLoaded', () => {
       btnGenerateKidsSceneImg.textContent = "Generating...";
 
       try {
+        const charDesc = document.getElementById('kidsCharacterInput') ? document.getElementById('kidsCharacterInput').value.trim() : '';
         const resp = await fetch('/api/kids/generate-scene', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: prompt,
             style_id: selectedKidsStyleId,
-            aspect_ratio: currentKidsAspectRatio
+            aspect_ratio: currentKidsAspectRatio,
+            character: charDesc
           })
         });
 
@@ -1365,10 +1402,11 @@ document.addEventListener('DOMContentLoaded', () => {
       voiceoverStatus.style.display = 'none';
 
       try {
+        const voiceLang = document.getElementById('kidsVoiceLang') ? document.getElementById('kidsVoiceLang').value : 'en';
         const resp = await fetch('/api/kids/generate-voiceover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lyrics })
+          body: JSON.stringify({ lyrics, lang: voiceLang })
         });
 
         const data = await resp.json();
@@ -1422,7 +1460,8 @@ document.addEventListener('DOMContentLoaded', () => {
             max_duration: maxDur,
             motion_type: kidsMotionSelect.value,
             subtitle_style: kidsSubStyleSelect.value,
-            burn_subtitles: chkBurnSubtitles.checked
+            burn_subtitles: chkBurnSubtitles.checked,
+            channel: currentChannel()
           })
         });
 
@@ -1689,12 +1728,15 @@ document.addEventListener('DOMContentLoaded', () => {
           ${(clip.hashtags || []).map(t => `<span class="hashtag-pill">${t}</span>`).join('')}
         </div>
 
-        <div class="clip-action-area" id="action_area_${clip.clip_id}">
-          <button class="btn-render-clip" id="btn_render_${clip.clip_id}">
+        <div class="clip-action-area" id="action_area_${clip.clip_id}" style="display: flex; gap: 8px;">
+          <button class="btn-secondary btn-preview-clip" id="btn_preview_${clip.clip_id}" style="flex: 1; padding: 8px 12px; font-size: 11px;">
+            <span>⚡ Fast Preview (540p)</span>
+          </button>
+          <button class="btn-render-clip" id="btn_render_${clip.clip_id}" style="flex: 2;">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
             </svg>
-            <span>Render & Preview 9:16 Reel</span>
+            <span>Render 9:16 Reel</span>
           </button>
         </div>
       `;
@@ -1714,9 +1756,13 @@ document.addEventListener('DOMContentLoaded', () => {
       startIn.addEventListener('input', updateRangeLabel);
       endIn.addEventListener('input', updateRangeLabel);
 
-      // Connect Render Button
+      // Connect Preview & Render Buttons
+      const btnPreview = card.querySelector(`#btn_preview_${clip.clip_id}`);
+      if (btnPreview) {
+        btnPreview.addEventListener('click', () => handleRenderClip(clip.clip_id, true));
+      }
       const btnRender = card.querySelector(`#btn_render_${clip.clip_id}`);
-      btnRender.addEventListener('click', () => handleRenderClip(clip.clip_id));
+      btnRender.addEventListener('click', () => handleRenderClip(clip.clip_id, false));
     });
   }
 
@@ -1732,13 +1778,14 @@ document.addEventListener('DOMContentLoaded', () => {
     return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  async function handleRenderClip(clipId) {
+  async function handleRenderClip(clipId, isDraft = false) {
     const startIn = document.getElementById(`start_${clipId}`);
     const endIn = document.getElementById(`end_${clipId}`);
     const hookIn = document.getElementById(`hook_${clipId}`);
     const subIn = document.getElementById(`sub_${clipId}`);
     const actionArea = document.getElementById(`action_area_${clipId}`);
     const btnRender = document.getElementById(`btn_render_${clipId}`);
+    const btnPreview = document.getElementById(`btn_preview_${clipId}`);
 
     if (!currentClipperSource) {
       alert("No active video source selected.");
@@ -1749,11 +1796,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const endVal = parseFloat(endIn.value) || (startVal + 45);
     const durVal = Math.max(5, endVal - startVal);
 
-    btnRender.disabled = true;
-    btnRender.innerHTML = `
-      <div class="spinner" style="width:14px; height:14px; border-width:2px;"></div>
-      <span>Rendering 9:16 Reel & Subtitles...</span>
-    `;
+    if (btnRender) btnRender.disabled = true;
+    if (btnPreview) btnPreview.disabled = true;
+    if (isDraft && btnPreview) {
+      btnPreview.innerHTML = `<span>Previewing 540p...</span>`;
+    } else if (btnRender) {
+      btnRender.innerHTML = `
+        <div class="spinner" style="width:14px; height:14px; border-width:2px;"></div>
+        <span>Rendering 9:16 Reel & Subtitles...</span>
+      `;
+    }
+
+    const permEl = document.getElementById('clipperSourcePermission');
+    const sourcePerm = permEl ? permEl.value : 'own';
 
     try {
       const resp = await fetch('/api/clipper/render', {
@@ -1767,7 +1822,10 @@ document.addEventListener('DOMContentLoaded', () => {
           subtitle_style: clipperSubtitleStyle.value,
           subtitle_text: subIn.value,
           hook_title: hookIn.value,
-          burn_hook_banner: chkBurnHookBanner ? chkBurnHookBanner.checked : true
+          burn_hook_banner: chkBurnHookBanner ? chkBurnHookBanner.checked : true,
+          channel: currentChannel(),
+          draft: isDraft,
+          source_permission: sourcePerm
         })
       });
 

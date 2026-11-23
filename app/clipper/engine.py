@@ -21,7 +21,7 @@ import shutil
 import statistics
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yt_dlp
 
@@ -29,9 +29,10 @@ from app.config import get_settings
 from app.metadata.generator import generate
 from app.utils.ffmpeg_utils import (
     FFmpegError, ffmpeg_threads, filter_path, find_font, heavy_job, probe, run_ffmpeg,
-    run_ffmpeg_capture, safe_unlink, strip_emoji, wrap_text, write_ass, write_text_file,
-    even_cues,
+    run_ffmpeg_capture, safe_unlink, strip_emoji, wrap_text, write_ass, write_ass_events,
+    write_text_file, even_cues,
 )
+from app.utils.sync_tools import snap_end, karaoke_events
 
 logger = logging.getLogger("clipper")
 logger.setLevel(logging.INFO)
@@ -416,12 +417,23 @@ def _cues_from_words(words, per_chunk: int = 3) -> List[Tuple[float, float, str]
     return cues
 
 
+def hook_from_words(words: Sequence[Tuple[float, float, str]], max_chars: int = 60) -> str:
+    text = " ".join(w[2] for w in words[:30])
+    first = re.split(r"(?<=[.!? ।])\s", text, maxsplit=1)[0].strip()
+    if len(first) <= max_chars:
+        return first
+    cut = first[:max_chars].rsplit(" ", 1)[0]
+    return cut + "…"
+
+
 # ----------------------------------------------------------------------------- render
 _SUB_STYLES = {                       # colour, font size (at 1080 px width)
     "mrbeast_green": ("#00FF66", 74),
     "tiktok_cyan": ("#00F0FF", 72),
     "minimal_white": ("#FFFFFF", 68),
     "hormozi_yellow": ("#FFE600", 74),
+    "karaoke_yellow": ("#FFE600", 74),
+    "karaoke_green": ("#00FF88", 74),
 }
 
 
@@ -431,11 +443,18 @@ def render_viral_clip(
     subtitle_text: Optional[str] = None, hook_title: Optional[str] = None,
     burn_hook_banner: bool = True, output_path: Optional[Path] = None,
     base_dir: Optional[Path] = None, notes: Optional[List[str]] = None,
+    draft: bool = False, source_permission: str = "own",
 ) -> str:
     notes = notes if notes is not None else []
     if base_dir is None:
         base_dir = Path(__file__).resolve().parent.parent.parent
     duration = max(3.0, min(float(duration), 180.0))
+    if draft:
+        duration = min(duration, 8.0)
+
+    if source_permission == "not_sure":
+        notes.append("WARNING: Re-uploading other creators' videos can get the channel demonetised or struck.")
+
     temp_dir = get_temp_dir(base_dir)
     stamp = int(time.time() * 1000)
     raw_segment = temp_dir / f"raw_segment_{stamp}.mp4"
@@ -443,11 +462,15 @@ def render_viral_clip(
     hook_txt: Optional[Path] = None
     downloaded: Optional[Path] = None
 
+    OW, OH = (540, 960) if draft else (1080, 1920)
+    preset = "ultrafast" if draft else "veryfast"
+    crf = "30" if draft else "20"
+
     with heavy_job():
         try:
             # 1. source
             if is_url(video_source):
-                downloaded = _download_target_segment_ytdlp(video_source.strip(), start_time, duration, raw_segment)
+                downloaded = _download_target_segment_ytdlp(video_source.strip(), start_time, duration + 7.0, raw_segment)
                 input_file, seek, det_start = downloaded, ["-ss", "0"], 0.0
             else:
                 input_file = Path(video_source.strip().strip('"'))
@@ -464,70 +487,99 @@ def render_viral_clip(
 
             # 2. reframing (all expressions are resolution independent)
             if already_vertical or reframing_mode == "center_crop":
-                v_chain = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[v1]"
+                v_chain = f"[0:v]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},setsar=1[v1]"
             elif reframing_mode == "face_track":
                 x = detect_active_speaker_crop(input_file, det_start, duration, W, H, notes)
-                v_chain = f"[0:v]crop={cw}:{H}:{x}:0,scale=1080:1920,setsar=1[v1]"
+                v_chain = f"[0:v]crop={cw}:{H}:{x}:0,scale={OW}:{OH},setsar=1[v1]"
             elif reframing_mode == "split_screen":
+                top_h = OH // 2
                 v_chain = (
                     "[0:v]split[a][b];"
-                    f"[a]crop={cw}:{H}:(in_w-{cw})/2:0,scale=1080:960,setsar=1[top];"
-                    "[b]scale=270:240:force_original_aspect_ratio=increase,crop=270:240,boxblur=6:2,scale=1080:960,setsar=1[bottom];"
+                    f"[a]crop={cw}:{H}:(in_w-{cw})/2:0,scale={OW}:{top_h},setsar=1[top];"
+                    f"[b]scale={OW//4}:{top_h//4}:force_original_aspect_ratio=increase,crop={OW//4}:{top_h//4},boxblur=6:2,scale={OW}:{top_h},setsar=1[bottom];"
                     "[top][bottom]vstack=inputs=2[v1]")
             elif reframing_mode == "fit_black":
-                v_chain = ("[0:v]scale=1080:-2,setsar=1[fg];color=c=black:s=1080x1920:r=30[bg];"
+                v_chain = (f"[0:v]scale={OW}:-2,setsar=1[fg];color=c=black:s={OW}x{OH}:r=30[bg];"
                            "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[v1]")
             else:  # blur_bg
-                # blur at 1/4 size then upscale: 2.3x faster than boxblur on the full 1080x1920 frame (measured)
+                # blur at 1/4 size then upscale: 2.3x faster than boxblur on full frame
+                bw, bh = OW // 4, OH // 4
                 v_chain = (
                     "[0:v]split[a][b];"
-                    "[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,scale=1080:1920,setsar=1[bg];"
-                    "[b]scale=1080:-2,setsar=1[fg];"
+                    f"[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur=8:2,scale={OW}:{OH},setsar=1[bg];"
+                    f"[b]scale={OW}:-2,setsar=1[fg];"
                     "[bg][fg]overlay=(W-w)/2:(H-h)/2[v1]")
 
             cur = "v1"
 
-            # 3. hook banner (first 3.5 s) - text via textfile=, emoji stripped, width-wrapped
+            # 3. transcribe & snap_end (if auto_subtitles enabled)
+            words = []
+            text = strip_emoji((subtitle_text or "").strip())
+            if not draft and not text and get_settings().get("auto_subtitles", True):
+                raw_words = _transcribe_words(input_file, det_start, duration + 6.0,
+                                              get_settings().get("whisper_model", "base"), temp_dir, notes)
+                if raw_words:
+                    duration = snap_end(raw_words, 0.0, duration)
+                    words = [w for w in raw_words if w[1] <= duration]
+                    spoken = " ".join(w[2] for w in words)
+                    notes.append(f"Transcript: {spoken}")
+                    if not hook_title:
+                        hook_title = hook_from_words(words)
+
+            # 4. hook banner (first 3.5 s) - text via textfile=, emoji stripped, width-wrapped
             hook = strip_emoji(hook_title or "")
             if burn_hook_banner and hook:
                 hook_txt = write_text_file("\n".join(wrap_text(hook, 22)), temp_dir)
+                font_sz = int(56 * OW / 1080)
+                y_pos = int(260 * OH / 1920)
                 v_chain += (
                     f";[{cur}]drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(hook_txt)}':reload=0:expansion=none:"
-                    "fontsize=56:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=18:line_spacing=10:"
-                    "x=(w-text_w)/2:y=260:enable='between(t,0,3.5)'[v_hook]")
+                    f"fontsize={font_sz}:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=18:line_spacing=10:"
+                    f"x=(w-text_w)/2:y={y_pos}:enable='between(t,0,3.5)'[v_hook]")
                 cur = "v_hook"
 
-            # 4. subtitles: real word timings (whisper) > user text spread evenly > none
-            cues: List[Tuple[float, float, str]] = []
-            text = strip_emoji((subtitle_text or "").strip())
-            if text:
-                cues = even_cues(text, duration, 4)
-            elif get_settings().get("auto_subtitles", True):
-                words = _transcribe_words(input_file, det_start, duration,
-                                          get_settings().get("whisper_model", "base"), temp_dir, notes)
-                cues = _cues_from_words(words)
-                if words:
-                    spoken = " ".join(w[2] for w in words)
-                    notes.append(f"Transcript: {spoken}")
-            if cues:
+            # 5. subtitles: karaoke > even cues > none
+            if words:
                 color, size = _SUB_STYLES.get(subtitle_style, _SUB_STYLES["hormozi_yellow"])
-                write_ass(ass_path, cues, 1080, 1920, size, color, "#000000", margin_v=330, upper=True)
-                v_chain += f";[{cur}]subtitles={ass_path.name}[vout]"      # relative name + cwd = no Windows path escaping
+                scaled_size = max(24, int(size * OW / 1080))
+                margin_v = int(330 * OH / 1920)
+                if subtitle_style.startswith("karaoke_"):
+                    k_words = [(w[0], w[1], w[2].upper()) for w in words]
+                    events = karaoke_events(k_words, per_chunk=3)
+                    write_ass_events(ass_path, events, OW, OH, scaled_size, color, secondary_hex="#FFFFFF", outline_hex="#000000", margin_v=margin_v)
+                else:
+                    cues = _cues_from_words(words)
+                    write_ass(ass_path, cues, OW, OH, scaled_size, color, "#000000", margin_v=margin_v, upper=True)
+                v_chain += f";[{cur}]subtitles={ass_path.name}[vout]"
+                final_map = "[vout]"
+            elif text:
+                cues = even_cues(text, duration, 4)
+                color, size = _SUB_STYLES.get(subtitle_style, _SUB_STYLES["hormozi_yellow"])
+                scaled_size = max(24, int(size * OW / 1080))
+                margin_v = int(330 * OH / 1920)
+                write_ass(ass_path, cues, OW, OH, scaled_size, color, "#000000", margin_v=margin_v, upper=True)
+                v_chain += f";[{cur}]subtitles={ass_path.name}[vout]"
                 final_map = "[vout]"
             else:
                 final_map = f"[{cur}]"
 
-            # 5. output
+            # 6. output
             if output_path is None:
                 output_path = base_dir / "downloads" / "Viral_Clips" / f"ViralReel_9x16_{stamp}.mp4"
             output_path = Path(output_path)
             output_path.parent.mkdir(parents=True, exist_ok=True)
 
+            audio_args = []
+            if info.get("has_audio"):
+                if not draft:
+                    audio_args.extend(["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"])
+                audio_args.extend(["-c:a", "aac", "-b:a", "192k"])
+
             run_ffmpeg([
                 *seek, "-i", str(input_file.resolve()), "-t", str(duration),
                 "-filter_complex", v_chain, "-map", final_map, "-map", "0:a:0?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-r", "30",
+                *audio_args, "-movflags", "+faststart",
                 "-threads", str(ffmpeg_threads()), str(output_path.resolve()),
             ], what="Clip render", cwd=temp_dir, expected=duration)
 

@@ -306,6 +306,29 @@ def write_ass(path: Path, cues: List[Tuple[float, float, str]], width: int, heig
     return path
 
 
+def write_ass_events(path: Path, events: Sequence[Tuple[float, float, str]], width: int, height: int,
+                     font_size: int, primary_hex: str, secondary_hex: str = "#FFFFFF",
+                     outline_hex: str = "#000000", margin_v: int = 330) -> Path:
+    safe = []
+    for s, e, txt in events:
+        t = txt.replace("\n", r"\N")
+        safe.append(f"Dialogue: 0,{_ass_time(s)},{_ass_time(e)},Main,,0,0,0,,{t}")
+    content = (
+        "[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
+        f"PlayResX: {width}\nPlayResY: {height}\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
+        "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
+        f"Style: Main,{ass_font_name()},{font_size},{_ass_color(primary_hex)},{_ass_color(secondary_hex)},{_ass_color(outline_hex)},"
+        f"&H64000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,{margin_v},1\n\n"
+        "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
+        + "\n".join(safe) + "\n"
+    )
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+
 # --------------------------------------------------------------------------- misc
 def safe_unlink(*paths) -> None:
     for p in paths:
