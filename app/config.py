@@ -51,6 +51,7 @@ except Exception:
 CACHE_DIR = DATA_DIR / "cache"
 HISTORY_FILE = DATA_DIR / "download_history.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+DOTENV_FILE = BUNDLE_DIR / ".env"
 
 _io_lock = threading.RLock()
 
@@ -66,7 +67,11 @@ _SETTINGS_SCHEMA = {
     "whisper_model": (str, "base"),     # tiny / base / small  (base int8 ~ 300 MB RAM)
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
+    "gemini_api_key": (str, ""),
+    "gemini_model": (str, "gemini-1.5-flash"),
     "anthropic_api_key": (str, ""),
+    "anthropic_model": (str, "claude-haiku-4-5"),
+    "ai_provider": (str, "auto"),
     "channels": (list, []),
 }
 
@@ -80,7 +85,7 @@ def _atomic_write_json(path: Path, data) -> None:
 
 def _load_dotenv() -> dict:
     """Reads key=value pairs from a .env file in the project root if present."""
-    env_file = BUNDLE_DIR / ".env"
+    env_file = DOTENV_FILE
     if not env_file.exists():
         return {}
     res = {}

@@ -114,7 +114,7 @@ def get_transcript(source: str, meta: Dict, language: Optional[str] = None) -> D
 def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str = "general",
             seeds: Optional[List[str]] = None, language: Optional[str] = None) -> Dict:
     settings = get_settings()
-    api_key = (settings.get("anthropic_api_key") or "").strip()
+    api_key = (settings.get("gemini_api_key") or settings.get("anthropic_api_key") or "").strip()
     ig_limit = int(settings.get("ig_hashtag_limit", 5))
     max_clips = max(1, min(int(max_clips), 12))
 

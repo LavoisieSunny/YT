@@ -49,7 +49,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
     OW, OH = (540, 960) if draft else (1080, 1920)
     TOP = OH // 2
     BOT = OH - TOP
-    api_key = (get_settings().get("anthropic_api_key") or "").strip()
+    api_key = (get_settings().get("gemini_api_key") or get_settings().get("anthropic_api_key") or "").strip()
     made: List[Path] = []
 
     with heavy_job():

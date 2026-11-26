@@ -358,6 +358,7 @@ def api_health():
     settings = get_settings()
     yt_key = bool(settings.get("youtube_api_key"))
     ant_key = bool(settings.get("anthropic_api_key"))
+    gem_key = bool(settings.get("gemini_api_key"))
     disk_free = round(shutil.disk_usage(str(get_download_dir())).free / 1e9, 1)
 
     return {
@@ -372,7 +373,8 @@ def api_health():
         "pywin32": _check_module_cached("win32com"),
         "demucs": _check_module_cached("demucs"),
         "disk_free_gb": disk_free,
-        "keys": {"youtube": yt_key, "anthropic": ant_key},
+        "keys": {"youtube": yt_key, "anthropic": ant_key, "gemini": gem_key},
+        "ai_model": settings.get("gemini_model") if gem_key else settings.get("anthropic_model", "offline"),
         "platform": sys.platform,
     }
 
@@ -460,7 +462,7 @@ def api_history():
 @app.get("/api/settings")
 def api_get_settings():
     s = get_settings()
-    for k in ("youtube_api_key", "anthropic_api_key"):
+    for k in ("youtube_api_key", "anthropic_api_key", "gemini_api_key"):
         s[k + "_set"] = bool(s.get(k))
         s[k] = ""
     return s
@@ -901,8 +903,12 @@ def api_clipper_analyze(req: AnalyzeClipperRequest):
 
 @app.get("/api/clipper/capabilities")
 def api_clipper_caps():
-    return {"whisper": whisper_available(), "claude": bool((get_settings().get("anthropic_api_key") or "").strip()),
-            "model": get_settings().get("whisper_model", "base")}
+    s = get_settings()
+    gem_key = bool((s.get("gemini_api_key") or "").strip())
+    ant_key = bool((s.get("anthropic_api_key") or "").strip())
+    active_model = s.get("gemini_model" if gem_key else "whisper_model", "gemini-1.5-flash")
+    return {"whisper": whisper_available(), "claude": ant_key, "gemini": gem_key,
+            "ai_active": gem_key or ant_key, "model": active_model}
 
 
 @app.post("/api/clipper/render")
@@ -960,7 +966,7 @@ def api_clipper_render(req: RenderClipperRequest):
 def api_metadata(req: MetadataRequest):
     settings = get_settings()
     ig_limit = int(settings.get("ig_hashtag_limit", 5))
-    api_key = settings.get("anthropic_api_key", "").strip()
+    api_key = (settings.get("gemini_api_key") or settings.get("anthropic_api_key") or "").strip()
     return generate_with_ai(api_key, req.topic, req.transcript, req.niche, req.is_short, req.extra_tags, ig_limit=ig_limit)
 
 

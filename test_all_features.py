@@ -25,6 +25,7 @@ TMP = Path(tempfile.mkdtemp(prefix="reelcraft_test_"))   # inside the allowed ro
 import app.config as cfg
 cfg.HISTORY_FILE = TMP / "history.json"
 cfg.SETTINGS_FILE = TMP / "settings.json"
+cfg.DOTENV_FILE = TMP / ".env"
 ORIG = get_settings()["download_dir"]
 save_settings({"download_dir": str(TMP / "out")})
 c = TestClient(app, base_url="http://127.0.0.1")

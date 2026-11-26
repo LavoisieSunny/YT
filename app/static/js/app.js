@@ -1700,6 +1700,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const radarShortsOnly = document.getElementById('radarShortsOnly');
   const radarApiKeyInput = document.getElementById('radarApiKeyInput');
   const btnSaveRadarApiKey = document.getElementById('btnSaveRadarApiKey');
+  const geminiKeyInput = document.getElementById('geminiKeyInput');
+  const geminiModelSelect = document.getElementById('geminiModelSelect');
   const anthropicKeyInput = document.getElementById('anthropicKeyInput');
   const igLimitInput = document.getElementById('igLimitInput');
   const btnSaveAiSettings = document.getElementById('btnSaveAiSettings');
@@ -1720,6 +1722,15 @@ document.addEventListener('DOMContentLoaded', () => {
             radarApiKeyInput.placeholder = "Saved ✓ (enter new to update)";
             radarApiKeyInput.value = "";
           }
+        }
+        if (geminiKeyInput) {
+          if (s.gemini_api_key_set) {
+            geminiKeyInput.placeholder = "Saved ✓ (enter new to update)";
+            geminiKeyInput.value = "";
+          }
+        }
+        if (geminiModelSelect && s.gemini_model) {
+          geminiModelSelect.value = s.gemini_model;
         }
         if (anthropicKeyInput) {
           if (s.anthropic_api_key_set) {
@@ -1769,6 +1780,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (igLimitInput) {
         payload.ig_hashtag_limit = Math.max(1, Math.min(30, parseInt(igLimitInput.value, 10) || 5));
       }
+      if (geminiKeyInput && geminiKeyInput.value.trim()) {
+        payload.gemini_api_key = geminiKeyInput.value.trim();
+      }
+      if (geminiModelSelect) {
+        payload.gemini_model = geminiModelSelect.value;
+      }
       if (anthropicKeyInput && anthropicKeyInput.value.trim()) {
         payload.anthropic_api_key = anthropicKeyInput.value.trim();
       }
@@ -1779,6 +1796,10 @@ document.addEventListener('DOMContentLoaded', () => {
           body: JSON.stringify(payload)
         });
         if (resp.ok) {
+          if (geminiKeyInput && geminiKeyInput.value.trim()) {
+            geminiKeyInput.placeholder = "Saved ✓ (enter new to update)";
+            geminiKeyInput.value = "";
+          }
           if (anthropicKeyInput && anthropicKeyInput.value.trim()) {
             anthropicKeyInput.placeholder = "Saved ✓ (enter new to update)";
             anthropicKeyInput.value = "";

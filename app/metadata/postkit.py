@@ -102,22 +102,69 @@ def build_postkit(hook_title: str, text: str, niche: str = "general", seeds: Seq
             "hashtags_30": bank, "keywords": kws, "source": "offline"}
 
 
-# ----------------------------------------------------------------------------- optional Claude polish
-def build_postkit_ai(api_key: str, hook_title: str, text: str, niche: str = "general", seeds: Sequence[str] = (),
-                     ig_limit: int = 5, source_title: str = "") -> Dict:
+# ----------------------------------------------------------------------------- optional AI polish (Gemini or Claude)
+GEMINI_POSTKIT_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+
+
+def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", niche: str = "general", seeds: Sequence[str] = (),
+                     ig_limit: int = 5, source_title: str = "", provider: str = "auto", model: str = "") -> Dict:
     base = build_postkit(hook_title, text, niche, seeds, ig_limit, source_title)
-    if not api_key:
+
+    from app.config import get_settings
+    settings = get_settings()
+
+    gemini_key = (settings.get("gemini_api_key") or "").strip()
+    anthropic_key = (settings.get("anthropic_api_key") or "").strip()
+    gemini_model = model or settings.get("gemini_model") or "gemini-1.5-flash"
+    anthropic_model = model or settings.get("anthropic_model") or MODEL
+
+    effective_provider = provider
+    effective_key = (api_key or "").strip()
+
+    if not effective_key:
+        if effective_provider == "gemini" and gemini_key:
+            effective_key = gemini_key
+        elif effective_provider == "anthropic" and anthropic_key:
+            effective_key = anthropic_key
+        else:
+            if gemini_key:
+                effective_provider, effective_key = "gemini", gemini_key
+            elif anthropic_key:
+                effective_provider, effective_key = "anthropic", anthropic_key
+
+    if not effective_key:
         return base
+
+    if effective_provider == "auto":
+        if effective_key.startswith("sk-ant"):
+            effective_provider = "anthropic"
+        else:
+            effective_provider = "gemini"
+
     prompt = f"""Write the posting kit for one short vertical video. Channel type: {niche}. Same language as the transcript.
 Transcript: {text[:2400]}
 Return ONLY JSON: {{"yt_titles":["x3, <=60 chars, main keyword in first 40 chars, truthful, no ALL CAPS"],
 "ig_hooks":["x3, <=110 chars scroll-stoppers"],"yt_description":"<=700 chars: 1 hook line, 3 bullet takeaways, 1 call to action (NO hashtags)",
 "ig_caption":"<=500 chars (NO hashtags)","hashtags":["exactly 30 lowercase hashtags without # : 10 specific to the topic, 10 niche, 6 long-tail, 4 broad"]}}"""
+
     try:
-        r = requests.post(URL, timeout=40, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                          json={"model": MODEL, "max_tokens": 1600, "messages": [{"role": "user", "content": prompt}]})
-        r.raise_for_status()
-        txt = "".join(b.get("text", "") for b in r.json().get("content", []))
+        if effective_provider == "gemini":
+            url = GEMINI_POSTKIT_URL_TMPL.format(model=gemini_model, key=effective_key)
+            r = requests.post(url, timeout=35, json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
+            })
+            r.raise_for_status()
+            cands = r.json().get("candidates", [])
+            txt = cands[0].get("content", {}).get("parts", [{}])[0].get("text", "") if cands else ""
+            source_label = f"gemini ({gemini_model})"
+        else:
+            r = requests.post(URL, timeout=40, headers={"x-api-key": effective_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                              json={"model": anthropic_model, "max_tokens": 1600, "messages": [{"role": "user", "content": prompt}]})
+            r.raise_for_status()
+            txt = "".join(b.get("text", "") for b in r.json().get("content", []))
+            source_label = "claude"
+
         txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
         d = json.loads(txt[txt.index("{"): txt.rindex("}") + 1])
         tags, seen = [], set()
@@ -135,7 +182,7 @@ Return ONLY JSON: {{"yt_titles":["x3, <=60 chars, main keyword in first 40 chars
         if titles and hooks and d.get("yt_description"):
             desc = str(d["yt_description"]).strip()[:900] + "\n\n" + " ".join(tags[:15])
             cap = str(d.get("ig_caption", "")).strip()[:600] + "\n\n" + " ".join(tags[:max(1, ig_limit)])
-            base.update(source="claude", hashtags_30=tags[:30])
+            base.update(source=source_label, hashtags_30=tags[:30])
             base["youtube"].update(titles=titles, description=desc, hashtags_15=tags[:15], tags_field=",".join(t[1:] for t in tags)[:490])
             base["instagram"].update(hooks=hooks, caption=cap, hashtags_limit=tags[:max(1, ig_limit)])
     except Exception:

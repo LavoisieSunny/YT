@@ -1,6 +1,6 @@
 """
-Optional: better titles/captions from the Claude API, with automatic fallback to the offline generator.
-You paste your own API key in Settings ("anthropic_api_key").  Cost is tiny (one short request per video).
+Optional: better titles/captions from Google Gemini or Anthropic Claude API, with automatic fallback to the offline generator.
+You paste your API key in Settings ("gemini_api_key" or "anthropic_api_key") or .env.
 Everything the model returns is VALIDATED: hashtags forced to lowercase + cleaned, titles cut to platform limits.
 """
 import json
@@ -11,8 +11,10 @@ import requests
 
 from app.metadata.generator import LIMITS, _fit, clean_tag, generate
 
-MODEL = "claude-haiku-5-5"          # fast + cheap; use "claude-sonnet-5-5" for higher quality
-URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_MODEL = "claude-haiku-4-5"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+GEMINI_DEFAULT_MODEL = "gemini-1.5-flash"
+GEMINI_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 
 NICHE_BRIEF = {
     "worship": "Christian worship / devotional content. Warm, reverent, hopeful. Never clickbait about God; no fake miracles.",
@@ -54,22 +56,85 @@ def _tags(raw, limit):
     return out[:limit]
 
 
-def generate_with_ai(api_key: str, topic: str, transcript: str = "", niche: str = "general",
+def _call_gemini(key: str, model: str, prompt: str) -> Optional[Dict]:
+    model_name = model or GEMINI_DEFAULT_MODEL
+    url = GEMINI_URL_TMPL.format(model=model_name, key=key)
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
+    }
+    r = requests.post(url, timeout=30, json=payload)
+    r.raise_for_status()
+    data = r.json()
+    cands = data.get("candidates", [])
+    if not cands:
+        return None
+    txt = cands[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+    return _parse(txt)
+
+
+def _call_claude(key: str, model: str, prompt: str) -> Optional[Dict]:
+    model_name = model or ANTHROPIC_MODEL
+    r = requests.post(ANTHROPIC_URL, timeout=30, headers={
+        "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"
+    }, json={"model": model_name, "max_tokens": 700, "messages": [{"role": "user", "content": prompt}]})
+    r.raise_for_status()
+    return _parse("".join(b.get("text", "") for b in r.json().get("content", [])))
+
+
+def generate_with_ai(api_key: str = "", topic: str = "", transcript: str = "", niche: str = "general",
                      is_short: bool = True, extra_tags: Optional[List[str]] = None,
-                     ig_limit: int = LIMITS["ig_hashtags"]) -> Dict:
+                     ig_limit: int = LIMITS["ig_hashtags"],
+                     provider: str = "auto", model: str = "") -> Dict:
     """Always returns the same shape as generator.generate(); `source` says which engine produced it."""
     base = generate(topic, transcript, niche, is_short, extra_tags=extra_tags, ig_limit=ig_limit)
     base["source"] = "offline"
-    if not api_key:
+
+    # Auto-resolve provider & key if not explicitly given
+    from app.config import get_settings
+    settings = get_settings()
+
+    gemini_key = (settings.get("gemini_api_key") or "").strip()
+    anthropic_key = (settings.get("anthropic_api_key") or "").strip()
+    gemini_model = model or settings.get("gemini_model") or GEMINI_DEFAULT_MODEL
+    anthropic_model = model or settings.get("anthropic_model") or ANTHROPIC_MODEL
+
+    effective_provider = provider
+    effective_key = api_key.strip()
+
+    if not effective_key:
+        if effective_provider == "gemini" and gemini_key:
+            effective_key = gemini_key
+        elif effective_provider == "anthropic" and anthropic_key:
+            effective_key = anthropic_key
+        else:
+            # Auto
+            if gemini_key:
+                effective_provider, effective_key = "gemini", gemini_key
+            elif anthropic_key:
+                effective_provider, effective_key = "anthropic", anthropic_key
+
+    if not effective_key:
         return base
+
+    if effective_provider == "auto":
+        if effective_key.startswith("sk-ant"):
+            effective_provider = "anthropic"
+        else:
+            effective_provider = "gemini"
+
+    prompt_text = _prompt(topic, transcript, niche, ig_limit)
     try:
-        r = requests.post(URL, timeout=30, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
-                          "content-type": "application/json"},
-                          json={"model": MODEL, "max_tokens": 700, "messages": [{"role": "user", "content": _prompt(topic, transcript, niche, ig_limit)}]})
-        r.raise_for_status()
-        data = _parse("".join(b.get("text", "") for b in r.json().get("content", [])))
+        if effective_provider == "gemini":
+            data = _call_gemini(effective_key, gemini_model, prompt_text)
+            source_label = f"gemini ({gemini_model})"
+        else:
+            data = _call_claude(effective_key, anthropic_model, prompt_text)
+            source_label = "claude"
+
         if not data:
             return base
+
         titles = [_fit(str(t), LIMITS["yt_title"]) for t in data.get("titles", []) if str(t).strip()][:5]
         yt, ig = _tags(data.get("yt_hashtags"), LIMITS["yt_hashtags"]), _tags(data.get("ig_hashtags"), ig_limit)
         if titles:
@@ -80,7 +145,7 @@ def generate_with_ai(api_key: str, topic: str, transcript: str = "", niche: str 
         if ig:
             hook = str(data.get("ig_hook") or base["instagram"]["hook"])[:LIMITS["ig_hook"]]
             base["instagram"].update(hook=hook, hashtags=ig, caption=(hook + "\n\n" + topic + "\n\n" + " ".join(ig))[:LIMITS["ig_caption"]])
-        base["source"] = "claude"
+        base["source"] = source_label
     except Exception:
         pass                                   # no internet / bad key / quota -> silently keep the offline result
     return base
