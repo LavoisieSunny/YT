@@ -84,8 +84,12 @@ def _atomic_write_json(path: Path, data) -> None:
 
 
 def _load_dotenv() -> dict:
-    """Reads key=value pairs from a .env file in the project root if present."""
+    """Reads key=value pairs from a .env file in the project root or next to the exe if present."""
     env_file = DOTENV_FILE
+    if not env_file.exists() and FROZEN:
+        exe_env = Path(sys.executable).resolve().parent / ".env"
+        if exe_env.exists():
+            env_file = exe_env
     if not env_file.exists():
         return {}
     res = {}
