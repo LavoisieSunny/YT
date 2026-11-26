@@ -68,7 +68,7 @@ _SETTINGS_SCHEMA = {
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
     "gemini_api_key": (str, ""),
-    "gemini_model": (str, "gemini-1.5-flash"),
+    "gemini_model": (str, "gemini-2.5-flash"),
     "anthropic_api_key": (str, ""),
     "anthropic_model": (str, "claude-haiku-4-5"),
     "ai_provider": (str, "auto"),

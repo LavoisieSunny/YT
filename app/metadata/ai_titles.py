@@ -13,7 +13,7 @@ from app.metadata.generator import LIMITS, _fit, clean_tag, generate
 
 ANTHROPIC_MODEL = "claude-haiku-4-5"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-GEMINI_DEFAULT_MODEL = "gemini-1.5-flash"
+GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
 GEMINI_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 
 NICHE_BRIEF = {

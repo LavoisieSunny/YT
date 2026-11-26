@@ -906,7 +906,7 @@ def api_clipper_caps():
     s = get_settings()
     gem_key = bool((s.get("gemini_api_key") or "").strip())
     ant_key = bool((s.get("anthropic_api_key") or "").strip())
-    active_model = s.get("gemini_model" if gem_key else "whisper_model", "gemini-1.5-flash")
+    active_model = s.get("gemini_model" if gem_key else "whisper_model", "gemini-2.5-flash")
     return {"whisper": whisper_available(), "claude": ant_key, "gemini": gem_key,
             "ai_active": gem_key or ant_key, "model": active_model}
 

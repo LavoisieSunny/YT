@@ -115,7 +115,7 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
 
     gemini_key = (settings.get("gemini_api_key") or "").strip()
     anthropic_key = (settings.get("anthropic_api_key") or "").strip()
-    gemini_model = model or settings.get("gemini_model") or "gemini-1.5-flash"
+    gemini_model = model or settings.get("gemini_model") or "gemini-2.5-flash"
     anthropic_model = model or settings.get("anthropic_model") or MODEL
 
     effective_provider = provider
