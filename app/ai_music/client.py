@@ -203,7 +203,10 @@ class CloudAIMusicClient:
             try:
                 from gradio_client import Client, handle_file
                 client = Client(colab_url)
-                result = client.predict(audio=handle_file(input_audio_path), api_name="/predict")
+                try:
+                    result = client.predict(handle_file(input_audio_path))
+                except Exception:
+                    result = client.predict(audio=handle_file(input_audio_path))
                 if isinstance(result, (list, tuple)) and len(result) >= 2:
                     vp, ip = output_dir / "vocals.wav", output_dir / "instrumental.wav"
                     shutil.copy2(result[0], vp); shutil.copy2(result[1], ip)
