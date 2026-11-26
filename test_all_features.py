@@ -527,8 +527,13 @@ try:
             check("draft reel is 540x960", subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", rj["filepath"]], capture_output=True, text=True).stdout.split()[0] == "540,960")
         rr = c.post("/api/clipper/render", json={"video_source": long_video, "start_time": 900, "duration": 10, "analysis_id": an["analysis_id"], "layout": "speaker_full", "channel": "clips"})
         check("clip past the end of the video gives a clear error (no hang)", rr.status_code >= 400 and "only" in rr.text, rr.text[:160])
-    r = c.post("/api/clipper/analyze", json={"video_source": str(TMP / "song.wav")})
-    check("no transcript + no whisper -> readable 422 with the fix", r.status_code == 422 and "faster-whisper" in r.text, r.text[:160])
+    orig_wa = PL.whisper_available
+    PL.whisper_available = lambda: False
+    try:
+        r = c.post("/api/clipper/analyze", json={"video_source": str(TMP / "song.wav")})
+        check("no transcript + no whisper -> readable 422 with the fix", r.status_code == 422 and "faster-whisper" in r.text, r.text[:160])
+    finally:
+        PL.whisper_available = orig_wa
 finally:
     save_settings({"download_dir": ORIG})
 

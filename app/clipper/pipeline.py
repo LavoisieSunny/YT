@@ -103,8 +103,14 @@ def get_transcript(source: str, meta: Dict, language: Optional[str] = None) -> D
             audio = str(download_audio_only(source, _cache_dir()))
     jobs.message("Transcribing speech on this computer (first run downloads the model)...")
     model = get_settings().get("whisper_model", "base")
-    with jobs.span(20, 80):
-        tr = transcribe_audio(audio, model, language, on_progress=jobs.report_fraction)
+    try:
+        with jobs.span(20, 80):
+            tr = transcribe_audio(audio, model, language, on_progress=jobs.report_fraction)
+    except Exception as e:
+        logger.warning("Local transcription failed: %s", e)
+        raise NoTranscript(
+            f"Local transcription failed: {e}. Please ensure internet access to download model '{model}' on first run, "
+            "or put a .srt file next to your video.")
     if len(tr["words"]) < 20:
         raise NoTranscript("Almost no speech was detected in this video, so there is nothing to clip.")
     save_cached(key, tr)

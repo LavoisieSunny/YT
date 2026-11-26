@@ -68,10 +68,11 @@
       const c = await api('/api/clipper/capabilities');
       box.append(
         h('span', { class: 'cp-pill ok', text: 'YouTube captions: used automatically' }),
-        c.whisper ? h('span', { class: 'cp-pill ok', text: `Local transcription ready (${c.model})` })
+        c.whisper ? h('span', { class: 'cp-pill ok', text: 'Local transcription ready (whisper)' })
                   : h('span', { class: 'cp-pill warn', text: 'Local transcription not installed - needed for files and videos without captions:  pip install faster-whisper' }),
-        c.claude ? h('span', { class: 'cp-pill ok', text: 'Claude connected: better titles & diagram text' })
-                 : h('span', { class: 'cp-pill', text: 'Optional: add a Claude API key in Settings for better titles & diagram text' }));
+        c.gemini ? h('span', { class: 'cp-pill ok', text: `Gemini connected (${c.model}): AI titles & hashtags` })
+                 : (c.claude ? h('span', { class: 'cp-pill ok', text: 'Claude connected: AI titles & hashtags' })
+                             : h('span', { class: 'cp-pill', text: 'Optional: add a Gemini API key in Settings for AI titles & hashtags' })));
     } catch (_) { /* server not ready */ }
   }
 

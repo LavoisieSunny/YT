@@ -111,33 +111,72 @@ def parse_json3(data: Dict) -> List[Word]:
     return out
 
 
-def _pick_track(info: Dict, prefer: Optional[str]) -> Optional[Tuple[str, str, str]]:
-    """returns (kind, lang, url) of a json3 track.  Manual subtitles beat auto-captions."""
-    langs = [l for l in [prefer, info.get("language"), "en", "en-US", "en-orig", "hi", "hi-orig"] if l]
+def _candidate_tracks(info: Dict, prefer: Optional[str]) -> List[Tuple[str, str, str]]:
+    """Returns candidate (kind, lang, url) json3 tracks in priority order.
+    Manual subtitles beat auto-captions; original audio transcripts (*-orig) beat translated."""
+    langs: List[str] = []
+    base_langs = [l for l in [prefer, info.get("language"), "en", "en-US", "hi"] if l]
+    for l in base_langs:
+        orig = f"{l}-orig"
+        if orig not in langs:
+            langs.append(orig)
+        if l not in langs:
+            langs.append(l)
+
+    tracks: List[Tuple[str, str, str]] = []
+    seen = set()
     for kind, bucket in (("youtube_captions", info.get("subtitles") or {}),
                          ("youtube_auto_captions", info.get("automatic_captions") or {})):
-        order = langs + [k for k in bucket if k not in langs]
+        order = [k for k in langs if k in bucket] + [k for k in bucket if k not in langs]
         for lang in order:
             for fmt in bucket.get(lang, []) or []:
                 if fmt.get("ext") == "json3" and fmt.get("url"):
-                    return kind, lang, fmt["url"]
-    return None
+                    u = fmt["url"]
+                    if u not in seen:
+                        seen.add(u)
+                        tracks.append((kind, lang, u))
+    return tracks
+
+
+def _pick_track(info: Dict, prefer: Optional[str]) -> Optional[Tuple[str, str, str]]:
+    """returns top (kind, lang, url) of a json3 track. Manual subtitles beat auto-captions."""
+    tracks = _candidate_tracks(info, prefer)
+    return tracks[0] if tracks else None
 
 
 def fetch_youtube_captions(url: str, prefer_lang: Optional[str] = None) -> Optional[Dict]:
     try:
         import yt_dlp
+        import requests
         with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True}) as ydl:
             info = ydl.extract_info(url, download=False)
-            track = _pick_track(info or {}, prefer_lang)
-            if not track:
+            tracks = _candidate_tracks(info or {}, prefer_lang)
+            if not tracks:
                 return None
-            kind, lang, turl = track
-            raw = ydl.urlopen(turl).read()
-        words = parse_json3(json.loads(raw.decode("utf-8", "replace")))
-        if len(words) < 20:
+
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+            for kind, lang, turl in tracks:
+                raw = None
+                try:
+                    raw = ydl.urlopen(turl).read()
+                except Exception:
+                    pass
+                if not raw:
+                    try:
+                        r = requests.get(turl, headers=headers, timeout=12)
+                        if r.status_code == 200 and r.content:
+                            raw = r.content
+                    except Exception:
+                        pass
+                if not raw:
+                    continue
+                try:
+                    words = parse_json3(json.loads(raw.decode("utf-8", "replace")))
+                    if len(words) >= 20:
+                        return {"words": words, "language": lang.split("-")[0], "source": kind}
+                except Exception:
+                    continue
             return None
-        return {"words": words, "language": lang.split("-")[0], "source": kind}
     except Exception as e:
         logger.warning("YouTube captions unavailable: %s", e)
         return None
