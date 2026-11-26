@@ -197,6 +197,20 @@ class CloudAIMusicClient:
     def separate_stems_cloud(self, input_audio_path: str, output_dir: Path) -> Dict[str, str]:
         output_dir.mkdir(parents=True, exist_ok=True)
 
+        # 0. Custom Colab GPU runner (if COLAB_API_URL is configured in .env or Settings)
+        colab_url = (get_settings().get("colab_api_url") or "").strip().rstrip("/")
+        if colab_url:
+            try:
+                from gradio_client import Client, handle_file
+                client = Client(colab_url)
+                result = client.predict(audio=handle_file(input_audio_path), api_name="/predict")
+                if isinstance(result, (list, tuple)) and len(result) >= 2:
+                    vp, ip = output_dir / "vocals.wav", output_dir / "instrumental.wav"
+                    shutil.copy2(result[0], vp); shutil.copy2(result[1], ip)
+                    return {"vocals": str(vp), "instrumental": str(ip), "method": "colab_gpu_demucs"}
+            except Exception as e:
+                logger.warning("Custom Colab endpoint unavailable (%s)", e)
+
         # 1. local demucs (opt-in by installing it)
         try:
             import demucs  # type: ignore  # noqa: F401
