@@ -5,7 +5,9 @@ Outputs go to a temporary download folder - your real downloads are never touche
 """
 import json
 import os
+import shutil
 import subprocess
+import time
 import sys
 import tempfile
 from pathlib import Path
@@ -92,9 +94,9 @@ try:
     check("kids video", r.status_code == 200, r.text)
 
     print("\n[6] clipper")
-    r = c.post("/api/clipper/analyze", json={"video_source": video, "clip_duration": 15, "max_clips": 2})
+    r = c.post("/api/clipper/analyze", json={"video_source": video, "clip_duration": 15, "max_clips": 2, "mode": "energy"})
     ok = r.status_code == 200
-    check("analyze", ok, r.text)
+    check("analyze (legacy energy mode)", ok, r.text)
     if ok:
         top = r.json()["clips"][0]
         check("top clip overlaps the real loud section (30-50 s)", top["start_time"] < 50 and top["end_time"] > 30, str(top["formatted_range"]))
@@ -414,6 +416,118 @@ try:
 
     r_posts = c.get("/api/posts?channel=worship_track_test")
     check("GET /api/posts ok", r_posts.status_code == 200 and len(r_posts.json()["posts"]) == 11)
+
+    print("\n[6b] NEW clipper pipeline: transcript -> moments -> cards -> post kit -> reel")
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "tests"))
+    from fake_podcast import build as build_podcast
+    import app.clipper.transcript as TR
+    import app.clipper.pipeline as PL
+    TR.CACHE_DIR = TMP / "transcripts"
+    words, truth, total_len = build_podcast()
+
+    # -- transcript parsers
+    auto = {"events": [{"tStartMs": 0, "dDurationMs": 2000, "segs": [{"utf8": "[Music]"}]},
+                       {"tStartMs": 1000, "dDurationMs": 3000, "segs": [{"utf8": "most"}, {"utf8": " people", "tOffsetMs": 400}, {"utf8": " ignore", "tOffsetMs": 900}]},
+                       {"tStartMs": 3900, "dDurationMs": 100, "segs": [{"utf8": "\n"}]}]}
+    w = TR.parse_json3(auto)
+    check("json3 auto-captions: word timing, [Music] dropped", [x[2] for x in w] == ["most", "people", "ignore"] and abs(w[1][0] - 1.4) < 0.01, str(w))
+    w = TR.parse_json3({"events": [{"tStartMs": 1000, "dDurationMs": 2000, "segs": [{"utf8": "Welcome to the show today"}]}]})
+    check("json3 manual captions: words spread over the event", len(w) == 5 and abs(w[-1][1] - 3.0) < 0.01)
+    check("srt parser", [x[2] for x in TR.parse_srt_vtt("1\n00:00:01,000 --> 00:00:03,000\nHello <i>there</i> friend")] == ["Hello", "there", "friend"])
+    tr_info = {"language": "en", "subtitles": {"en": [{"ext": "json3", "url": "manual"}]}, "automatic_captions": {"en": [{"ext": "json3", "url": "auto"}]}}
+    check("manual subtitles are preferred over auto-captions", TR._pick_track(tr_info, None)[2] == "manual")
+
+    # -- moment finder: reads the CONTENT
+    from app.clipper.viral import find_moments, build_segments, hook_title_offline
+    res = find_moments(words, 45, 4, total_len)
+    clips = res["clips"]
+    zones = lambda c: [k for k, (a, b) in truth.items() if c["start"] < b and c["end"] > a]
+    check("top 2 moments are the real insights (money, fear)", {zones(clips[0])[0], zones(clips[1])[0]} == {"money", "fear"} if len(clips) > 1 and zones(clips[0]) and zones(clips[1]) else False, str([zones(c) for c in clips]))
+    check("no clip touches the disclaimer intro or the subscribe outro", all("intro" not in zones(c) and "outro" not in zones(c) for c in clips))
+    check("ratings separate strong from weak", clips[0]["rating"] >= 80 and clips[-1]["rating"] < clips[0]["rating"] - 20, str([c["rating"] for c in clips]))
+    segs = build_segments(words)
+    starts = {round(sg["start"], 2) for sg in segs}
+    check("every clip starts on a sentence start", all(round(c["start"], 2) in starts for c in clips))
+    check("hook title is a clean sentence start", not hook_title_offline("and so basically um the thing is simple. Why do people fail?").lower().startswith(("and", "so ")))
+    from app.clipper.viral import PROMO_STRONG
+    check("promo detector flags disclaimer/subscribe/sponsor lines", all(PROMO_STRONG.search(t) for t in ["DISCLAIMER. The views expressed", "please subscribe and hit the bell icon", "use code SAVE10 at checkout"]))
+
+    # -- diagram cards
+    from app.clipper.visuals import classify_and_build, plan_cards_offline, render_card
+    from PIL import Image as PILImage
+    check("cards: ordinals -> steps", classify_and_build("First, pay yourself. Second, automate it. Third, never touch it.")["kind"] == "steps")
+    check("cards: 'vs' -> compare", classify_and_build("Saving is safe and boring versus investing which grows over time.")["kind"] == "compare")
+    check("cards: number -> stat", classify_and_build("I lost 5 lakh rupees in one bad investment.")["kind"] == "stat")
+    a_, b_ = truth["money"]
+    rel = [(x - a_, y - a_, t) for x, y, t in words if a_ - 0.1 <= x and y <= b_ + 0.5]
+    plan = plan_cards_offline(rel, rel[-1][1])
+    check("money clip gets a STEPS card from First/Second/Third", any(cd["kind"] == "steps" and len(cd["items"]) == 3 for cd in plan), str([cd["kind"] for cd in plan]))
+    png = render_card({"kind": "steps", "title": "T", "items": ["one", "two", "three"]}, TMP / "card_test.png")
+    check("card PNG is 1080x960", PILImage.open(png).size == (1080, 960))
+    long_item = {"kind": "keypoints", "title": "A very long title " * 6, "items": ["x " * 80, "y", "z"]}
+    check("overlong text is fitted (renders without error)", PILImage.open(render_card(long_item, TMP / "card_long.png")).size == (1080, 960))
+
+    # -- post kit
+    from app.metadata.postkit import build_postkit, build_postkit_ai
+    txt = " ".join(x[2] for x in words if a_ - 0.1 <= x[0] <= b_)
+    kit = build_postkit("Why do most people stay broke?", txt, "general", ["money"], 5, "Episode")
+    tags = kit["hashtags_30"]
+    check("post kit: exactly 30 unique lowercase hashtags", len(tags) == 30 and len(set(tags)) == 30 and all(t == t.lower() and t.startswith("#") for t in tags))
+    check("post kit: YouTube description holds <= 15 hashtags", kit["youtube"]["description"].count("#") <= 15)
+    check("post kit: Instagram caption respects the limit (5)", kit["instagram"]["caption"].count("#") == 5)
+    check("post kit: titles <= 100 chars, 3 hooks", all(len(t) <= 100 for t in kit["youtube"]["titles"]) and len(kit["instagram"]["hooks"]) >= 2)
+    check("post kit: no filler words as hashtags", not {"#never", "#because", "#people"} & set(tags))
+    check("Claude kit falls back to offline without a key", build_postkit_ai("", "Hook", txt)["source"] == "offline")
+
+    long_video = str(TMP / "long600.mp4")
+    ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=10:d=600", "-f", "lavfi", "-i", "anoisesrc=d=600:c=pink:a=0.05",
+       "-c:v", "libx264", "-preset", "ultrafast", "-crf", "40", "-c:a", "aac", "-b:a", "32k", long_video)
+    # -- clip source: the 'clip starts at 0:00' bug
+    from app.clipper.source import get_clip_source
+    src_dir = TMP / "srcs"; src_dir.mkdir(exist_ok=True)
+    url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    shutil.copy(long_video, src_dir / "seg_bad.mp4")
+    f_, seek_, tmpf_ = get_clip_source(url, 300, 30, src_dir, section_fn=lambda u, a, b, stem: src_dir / "seg_bad.mp4", full_fn=lambda u, cdir: Path(long_video))
+    check("range ignored by yt-dlp -> falls back to the full video + exact seek", f_ == Path(long_video) and seek_ == 300 and not (src_dir / "seg_bad.mp4").exists())
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "299", "-i", long_video, "-t", "37", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src_dir / "seg_ok.mp4")], check=True)   # re-encoded like yt-dlp force_keyframes_at_cuts
+    f_, seek_, _ = get_clip_source(url, 300, 30, src_dir, section_fn=lambda u, a, b, stem: src_dir / "seg_ok.mp4", full_fn=lambda u, cdir: Path(long_video))
+    check("range honoured -> uses the small segment", f_.name == "seg_ok.mp4" and abs(seek_ - 1.0) < 0.01)
+
+    # -- ffmpeg watchdog (a hung ffmpeg must not freeze the app)
+    from app.utils.ffmpeg_utils import run_ffmpeg as _rf, FFmpegError as _FE
+    try:
+        _rf(["-re", "-f", "lavfi", "-i", "testsrc=s=64x64:r=1", "-t", "100", "-f", "null", "-"], "hang test", timeout=3)
+        hung = False
+    except _FE:
+        hung = True
+    check("ffmpeg watchdog stops a runaway process", hung)
+
+    # -- API: analyse (background job) with a seeded transcript, then render a reel
+    TR.save_cached(PL._key_for(long_video), {"words": words, "language": "en", "source": "youtube_auto_captions"})
+    r = c.post("/api/clipper/analyze", json={"video_source": long_video, "clip_duration": 45, "max_clips": 3, "channel": "clips", "background": True})
+    jid = r.json().get("job_id"); job = {}
+    for _ in range(200):
+        job = c.get(f"/api/jobs/{jid}").json()
+        if job["status"] in ("done", "error", "cancelled"): break
+        time.sleep(0.2)
+    check("analyze job completes", job.get("status") == "done", str(job.get("error")))
+    an = job.get("result") or {}
+    clips_api = an.get("clips", [])
+    check("analysis returns clips with rating, postkit and panel preview", bool(clips_api) and all(k in clips_api[0] for k in ("virality_score", "postkit", "visual_preview", "excerpt", "hook_title")))
+    check("analysis is transcript-based and reports its source", an.get("analysis_method") == "transcript" and an.get("transcript_source") == "youtube_auto_captions")
+    if clips_api:
+        c0 = clips_api[0]
+        rr = c.post("/api/clipper/render", json={"video_source": long_video, "start_time": c0["start_time"], "duration": 10, "reframing_mode": "face_track",
+                    "subtitle_style": "karaoke_yellow", "hook_title": c0["hook_title"], "analysis_id": an["analysis_id"], "layout": "visual_split",
+                    "caption_mode": "auto", "visuals": True, "channel": "clips", "draft": True})
+        rj = rr.json()
+        check("reel render (speaker + diagram cards + karaoke captions)", rr.status_code == 200 and rj.get("layout") == "visual_split" and rj.get("captions") == "karaoke" and rj.get("cards", 0) >= 1, rr.text[:200])
+        if rr.status_code == 200:
+            check("draft reel is 540x960", subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", rj["filepath"]], capture_output=True, text=True).stdout.split()[0] == "540,960")
+        rr = c.post("/api/clipper/render", json={"video_source": long_video, "start_time": 900, "duration": 10, "analysis_id": an["analysis_id"], "layout": "speaker_full", "channel": "clips"})
+        check("clip past the end of the video gives a clear error (no hang)", rr.status_code >= 400 and "only" in rr.text, rr.text[:160])
+    r = c.post("/api/clipper/analyze", json={"video_source": str(TMP / "song.wav")})
+    check("no transcript + no whisper -> readable 422 with the fix", r.status_code == 422 and "faster-whisper" in r.text, r.text[:160])
 finally:
     save_settings({"download_dir": ORIG})
 

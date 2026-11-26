@@ -308,12 +308,13 @@ def analyze_long_video_for_viral_clips(video_source: str, clip_duration: int = 4
 
 # ----------------------------------------------------------------------------- face tracking
 def detect_active_speaker_crop(video_path: Path, start_time: float, duration: float,
-                               width: int, height: int, notes: Optional[List[str]] = None) -> int:
+                               width: int, height: int, notes: Optional[List[str]] = None,
+                               crop_w: Optional[int] = None) -> int:
     """Returns X offset (source pixels) of a 9:16 crop window.
     FIX: width/height now come from ffprobe and the crop width is derived from the real height; the old
     code hard-coded 1920x1080 (x=656, w=608) which made ffmpeg fail on every non-1080p source and
     silently used x=656 when OpenCV was missing (opencv is now in requirements.txt)."""
-    crop_w = int(height * 9 / 16) // 2 * 2
+    crop_w = crop_w or int(height * 9 / 16) // 2 * 2
     centre = max(0, (width - crop_w) // 2)
     try:
         import cv2  # type: ignore

@@ -22,6 +22,9 @@ from app.ai_music.client import CloudAIMusicClient, ensure_voice_samples_in_back
 from app.audio_studio.mastering import get_worship_presets, master_audio
 from app.channels import get_channel, list_channels, save_channels
 from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper_temp, render_viral_clip
+from app.clipper import pipeline as clip_pipeline
+from app.clipper.reel import render_reel
+from app.clipper.transcript import load_cached as load_transcript, whisper_available
 from app.exporter import build_pack
 from app.metadata.generator import generate as generate_metadata
 from app.metadata.ai_titles import generate_with_ai
@@ -211,6 +214,9 @@ class AnalyzeClipperRequest(BaseModel):
     clip_duration: int = 45
     max_clips: int = 6
     channel: str = ""
+    language: str = ""            # "" = auto-detect (en, hi, ...)
+    mode: str = "transcript"      # "transcript" (reads the content) | "energy" (old loudness-only fallback)
+    background: bool = False
 
 
 class RenderClipperRequest(BaseModel):
@@ -226,6 +232,11 @@ class RenderClipperRequest(BaseModel):
     channel: str = ""
     draft: bool = False
     source_permission: str = "own"
+    # --- new reel pipeline (used when analysis_id is sent)
+    analysis_id: str = ""
+    layout: str = "visual_split"          # visual_split (speaker + diagram cards) | speaker_full
+    caption_mode: str = "auto"            # auto (word-synced from transcript) | custom (subtitle_text) | off
+    visuals: bool = True
 
 
 class MetadataRequest(BaseModel):
@@ -870,10 +881,28 @@ def api_clipper_analyze(req: AnalyzeClipperRequest):
     source = req.video_source.strip()
     if not source:
         raise HTTPException(status_code=400, detail="Please enter a YouTube URL or local video filepath.")
-    try:
-        return analyze_long_video_for_viral_clips(source, req.clip_duration, req.max_clips)
-    except Exception as e:
-        _fail(e)
+    ch = get_channel(req.channel)
+
+    def work():
+        try:
+            if req.mode == "energy":                                   # legacy loudness-only mode (kept for compatibility)
+                return analyze_long_video_for_viral_clips(source, req.clip_duration, req.max_clips)
+            return clip_pipeline.analyze(source, req.clip_duration, req.max_clips, ch["niche"], ch.get("hashtag_seed", []),
+                                         req.language or None)
+        except clip_pipeline.NoTranscript as e:
+            raise HTTPException(status_code=422, detail=str(e)) if not req.background else RuntimeError(str(e))
+        except Exception as e:
+            if req.background:
+                raise
+            _fail(e)
+
+    return {"job_id": jobs.submit(work, "Analyse video")} if req.background else work()
+
+
+@app.get("/api/clipper/capabilities")
+def api_clipper_caps():
+    return {"whisper": whisper_available(), "claude": bool((get_settings().get("anthropic_api_key") or "").strip()),
+            "model": get_settings().get("whisper_model", "base")}
 
 
 @app.post("/api/clipper/render")
@@ -882,17 +911,34 @@ def api_clipper_render(req: RenderClipperRequest):
     if not source:
         raise HTTPException(status_code=400, detail="Video source is required.")
     ts = int(time.time() * 1000)
-    out_path = get_download_dir(req.channel) / "Viral_Clips" / f"ViralReel_9x16_{ts}.mp4"
+    use_reel = bool(req.analysis_id) and req.reframing_mode in ("face_track", "center_crop", "visual_split", "speaker_full") and req.layout in ("visual_split", "speaker_full")
+    out_path = get_download_dir(req.channel) / "Viral_Clips" / f"Reel_{'draft_' if req.draft else ''}{ts}.mp4"
     notes: List[str] = []
+    if req.source_permission == "not_sure":
+        notes.append("WARNING: Re-uploading other creators' videos can get the channel demonetised or struck.")
 
     def work():
         ensure_disk(out_path.parent, 2.0)
         try:
-            clip = Path(render_viral_clip(source, req.start_time, req.duration, req.reframing_mode, req.subtitle_style,
-                                          req.subtitle_text, req.hook_title, req.burn_hook_banner, out_path, BASE_DIR, notes,
-                                          draft=req.draft, source_permission=req.source_permission))
-            _history("clipper", req.hook_title or clip.name, "Viral Shorts & Reels Clipper",
-                     "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600", "mp4_9x16_reel", clip, source)
+            if use_reel:
+                tr = load_transcript(req.analysis_id)
+                words = tr["words"] if tr else []
+                style = req.subtitle_style if req.subtitle_style in ("karaoke_yellow", "karaoke_green", "mrbeast_green", "tiktok_cyan", "minimal_white", "hormozi_yellow") else "karaoke_yellow"
+                if style == "hormozi_yellow":
+                    style = "karaoke_yellow"                      # old default name -> new word-highlight style
+                res = render_reel(source, req.start_time, req.duration, words, req.hook_title or "", req.layout, style,
+                                  req.caption_mode, req.subtitle_text or "", req.visuals, None, out_path, req.draft,
+                                  req.reframing_mode != "center_crop", req.burn_hook_banner, notes, BASE_DIR / ".clipper_temp")
+                clip = Path(res["path"])
+                extra = {"layout": res["layout"], "captions": res["captions"], "cards": res["cards"]}
+            else:
+                clip = Path(render_viral_clip(source, req.start_time, req.duration, req.reframing_mode, req.subtitle_style,
+                                              req.subtitle_text, req.hook_title, req.burn_hook_banner, out_path, BASE_DIR, notes,
+                                              draft=req.draft, source_permission=req.source_permission))
+                extra = {}
+            if not req.draft:
+                _history("clipper", req.hook_title or clip.name, "Viral Shorts & Reels Clipper",
+                         "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600", "mp4_9x16_reel", clip, source)
             transcript, clean_notes = "", []
             for n in notes:
                 if n.startswith("Transcript: "):
@@ -900,12 +946,13 @@ def api_clipper_render(req: RenderClipperRequest):
                 else:
                     clean_notes.append(n)
             return {"status": "success", "filepath": str(clip), "filename": clip.name,
-                    "stream_url": _stream_url(str(clip)), "notes": clean_notes, "transcript": transcript}
+                    "stream_url": _stream_url(str(clip)), "notes": clean_notes, "transcript": transcript, "draft": req.draft, **extra}
         except Exception as e:
+            if req.background:
+                raise
             _fail(e)
 
-    return {"job_id": jobs.submit(work, "Clip render")} if req.background else work()
-
+    return {"job_id": jobs.submit(work, "Reel render")} if req.background else work()
 
 
 # ------------------------------------------------------------------ metadata

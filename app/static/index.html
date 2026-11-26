@@ -795,148 +795,59 @@
 
     <!-- TAB 5: AI VIRAL SHORTS & REELS CLIPPER -->
     <section id="tab-clipper" class="tab-pane">
-      <div class="hero-strip">
-        <div class="hero-text">
-          <h1>AI Viral Shorts & Reels Clipper</h1>
-          <p>Transform 1-hour YouTube videos, sermons & podcasts into 9:16 viral shorts with AI Virality Scores & dynamic subtitles.</p>
+      <div class="cp-hero">
+        <div>
+          <h1>Shorts &amp; Reels Studio</h1>
+          <p>Paste a link. We read the video, pick the moments most likely to work as shorts, burn in word-by-word captions, add a diagram panel, and write the titles, description and 30 hashtags for you.</p>
         </div>
-        <div class="supported-tags">
-          <span class="tag tag-yt">9:16 Vertical Reframing</span>
-          <span class="tag tag-ig">AI Virality Rating (0–100)</span>
-          <span class="tag tag-pin">Hormozi / MrBeast Subtitles</span>
-          <span class="tag tag-mp3">&lt;150MB Zero RAM Overload</span>
-        </div>
+        <ol class="cp-flow" aria-label="How it works">
+          <li><b>1</b> Paste link</li><li><b>2</b> Transcribe &amp; score</li><li><b>3</b> Pick a moment</li><li><b>4</b> Render reel</li><li><b>5</b> Copy &amp; post</li>
+        </ol>
       </div>
 
-      <!-- Clipper Input Bar -->
-      <div class="omni-bar-container">
-        <div class="omni-bar">
-          <div class="omni-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="6" cy="6" r="3"></circle>
-              <circle cx="6" cy="18" r="3"></circle>
-              <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
-              <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
-              <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
-            </svg>
-          </div>
-          <input type="text" id="clipperUrlInput" placeholder="Paste 1-hr YouTube video link or enter local path (e.g. C:/videos/sermon.mp4)..." autocomplete="off" spellcheck="false">
-          <button class="btn-ghost" id="btnClipperPaste" title="Paste from clipboard">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
-              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
-            </svg>
-            <span>Paste</span>
-          </button>
-          <button class="btn-primary" id="btnAnalyzeViralClips">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-            </svg>
-            <span>Detect Viral Clips</span>
-          </button>
+      <div class="cp-card cp-input-card">
+        <div class="cp-input-row">
+          <input id="cpSource" type="text" placeholder="Paste a YouTube link, or the path of a video file…" autocomplete="off" spellcheck="false">
+          <button type="button" class="cp-btn cp-btn-ghost" id="cpBrowse">Browse…</button>
+          <button type="button" class="cp-btn cp-btn-primary" id="cpAnalyze">Find best moments</button>
         </div>
-      </div>
-
-      <!-- Clipper Settings Bar -->
-      <div class="clipper-config-strip">
-        <div class="config-col">
-          <label class="config-label">Target Clip Duration</label>
-          <div class="duration-selector" id="clipperDurationSelector">
-            <button class="dur-btn clipper-dur-btn" data-dur="30">30s Short</button>
-            <button class="dur-btn clipper-dur-btn active" data-dur="45">45s Golden Reel</button>
-            <button class="dur-btn clipper-dur-btn" data-dur="60">60s Deep Dive</button>
-          </div>
-        </div>
-
-        <div class="config-col">
-          <label class="config-label">9:16 Vertical Reframing</label>
-          <select id="clipperReframeMode" class="studio-select">
-            <option value="face_track" selected>👤 Smart Face Tracking (SupoClip / OpenCV Auto-Center)</option>
-            <option value="blur_bg">🌫️ Blurred Background Side-Fill (OpusClip Aesthetic)</option>
-            <option value="center_crop">📐 Center Crop 9:16 (Zoom to Fill Frame)</option>
-            <option value="split_screen">📱 Split Screen (Speaker + Ambient Motion)</option>
-            <option value="fit_black">⬛ Fit with Black Borders (Letterbox)</option>
-          </select>
-        </div>
-
-        <div class="config-col">
-          <label class="config-label">Viral Animated Subtitles</label>
-          <select id="clipperSubtitleStyle" class="studio-select">
-            <option value="hormozi_yellow" selected>🔥 Hormozi Viral Yellow (High CTR)</option>
-            <option value="karaoke_yellow">🎤 Karaoke Dynamic Yellow</option>
-            <option value="karaoke_green">🎤 Karaoke Dynamic Green</option>
-            <option value="mrbeast_green">⚡ MrBeast Neon Green</option>
-            <option value="tiktok_cyan">🌊 TikTok Glow Cyan</option>
-            <option value="minimal_white">✨ Modern Minimal White</option>
-          </select>
-        </div>
-
-        <div class="config-col">
-          <label class="config-label">Source Rights & Permission</label>
-          <select id="clipperSourcePermission" class="studio-select">
-            <option value="own" selected>Source: My own video</option>
-            <option value="licensed">I have permission / licence</option>
-            <option value="not_sure">Not sure (risk of strikes)</option>
-          </select>
-        </div>
-
-        <div class="config-col" style="max-width: 220px; justify-content: flex-end;">
-          <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-primary); cursor: pointer; padding-bottom: 8px;">
-            <input type="checkbox" id="chkBurnHookBanner" checked style="accent-color: var(--accent-crimson); width: 16px; height: 16px;">
-            <span>Top Hook Banner (0–3.5s)</span>
+        <div class="cp-options">
+          <label>Clip length
+            <select id="cpLength"><option value="30">~30 sec</option><option value="45" selected>~45 sec</option><option value="60">~60 sec</option><option value="90">~90 sec</option></select>
+          </label>
+          <label>Moments
+            <select id="cpCount"><option value="3">Top 3</option><option value="5" selected>Top 5</option><option value="8">Top 8</option></select>
+          </label>
+          <label>Language
+            <select id="cpLang"><option value="">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option></select>
+          </label>
+          <label>This video is
+            <select id="cpPerm"><option value="own">My own video</option><option value="permission">I have permission</option><option value="not_sure">Not sure</option></select>
           </label>
         </div>
+        <div class="cp-caps" id="cpCaps" aria-live="polite"></div>
       </div>
 
-      <!-- Clipper Loading State -->
-      <div class="loading-state" id="clipperLoading" style="display: none;">
-        <div class="spinner"></div>
-        <p id="clipperLoadingText">Analyzing audio energy peaks, emotional climaxes, and hook retention across video timeline...</p>
+      <div id="cpProgress" class="cp-card cp-progress hidden" aria-live="polite">
+        <ol class="cp-stages" id="cpStages">
+          <li data-stage="info">Video info</li><li data-stage="transcript">Transcript</li><li data-stage="moments">Best moments</li><li data-stage="kit">Titles &amp; hashtags</li>
+        </ol>
+        <div class="cp-bar"><span id="cpBarFill"></span></div>
+        <div class="cp-progress-row"><span id="cpProgressMsg">Starting…</span><button type="button" class="cp-btn cp-btn-ghost cp-small" id="cpCancel">Cancel</button></div>
       </div>
 
-      <!-- Clipper Error State -->
-      <div class="error-banner" id="clipperError" style="display: none;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="8" x2="12" y2="12"></line>
-          <line x1="12" y1="16" x2="12.01" y2="16"></line>
-        </svg>
-        <span id="clipperErrorMessage">Failed to analyze video.</span>
-      </div>
+      <div id="cpError" class="cp-error hidden" role="alert"></div>
 
-      <!-- Source Video Overview Card -->
-      <div class="media-card" id="clipperSourceCard" style="display: none; margin-bottom: 24px;">
-        <div class="media-thumb-wrap">
-          <img id="clipperSourceThumb" src="" alt="Video Thumbnail">
-          <span class="media-duration" id="clipperSourceDuration">00:00</span>
-        </div>
-        <div class="media-info">
-          <div class="media-meta">
-            <span class="platform-badge" id="clipperSourceBadge">YouTube Stream</span>
-            <span class="author-name" id="clipperSourceAuthor">Channel</span>
-          </div>
-          <h2 class="media-title" id="clipperSourceTitle">Video Title</h2>
-          <p style="font-size:12px; color:var(--text-secondary); margin-top:4px;">
-            AI detected high-probability viral segments ranked by predicted engagement and hook retention.
-          </p>
+      <div id="cpResults" class="hidden">
+        <div class="cp-card cp-video-head" id="cpVideoHead"></div>
+        <div class="cp-layout">
+          <div class="cp-list" id="cpList" aria-label="Ranked moments"></div>
+          <aside class="cp-studio" id="cpStudio" aria-label="Selected moment"></aside>
         </div>
       </div>
-
-      <!-- Ranked Viral Clips Grid Header -->
-      <div class="viral-clips-header" id="viralClipsHeader" style="display: none;">
-        <div class="viral-clips-heading">
-          <h2>AI Detected Viral Moments</h2>
-          <p>Ranked from highest virality potential. Customize titles, subtitles, or time intervals before rendering your 9:16 reel.</p>
-        </div>
-        <span class="badge-viral-count" id="viralClipsCountBadge">6 Ranked Clips</span>
-      </div>
-
-      <!-- Viral Clips Container -->
-      <div class="viral-clips-grid" id="viralClipsContainer"></div>
-
     </section>
 
-    <!-- TAB: TREND RADAR -->
+<!-- TAB: TREND RADAR -->
     <section id="tab-radar" class="tab-pane">
       <div class="hero-strip">
         <div class="hero-text">
@@ -1129,5 +1040,6 @@
   </div>
 
   <script src="/static/js/app.js"></script>
+  <script src="/static/js/clipper_pro.js"></script>
 </body>
 </html>

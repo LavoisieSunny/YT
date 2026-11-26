@@ -7,11 +7,12 @@ pydantic>=2.0.0
 pywebview>=5.0.0          # native window; app falls back to the browser if unavailable
 
 # --- features ---
+faster-whisper>=1.0.0     # REQUIRED for the clipper on local files / videos without YouTube captions (CPU, int8, ~300 MB RAM; model downloads on first use)
+pillow>=10.0              # diagram cards for the reel's bottom panel
 opencv-python-headless>=4.9   # clipper face tracking (default reframing mode)
 pywin32>=306; sys_platform == "win32"   # Windows SAPI narrator fallback + voice-sample generation
 edge-tts>=6.1.0           # recommended narrator voice for Kids studio (any OS, needs internet)
 
 # --- optional (uncomment) ---
-# faster-whisper>=1.0.0   # automatic word-timed subtitles in the clipper (base model ~300 MB RAM)
 # demucs>=4.0.1           # LOCAL vocal/instrument separation (needs ~3 GB RAM, slow on CPU)
 # gradio_client>=0.10.0   # cloud stem separation (free Spaces are unreliable)

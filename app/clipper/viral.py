@@ -1,0 +1,339 @@
+"""
+Content-aware moment finder.
+
+WHY THE OLD VERSION PICKED "RANDOM" PARTS
+  It only measured loudness, so it could not tell a disclaimer, an ad read or small talk from a real insight.
+THIS VERSION READS THE TRANSCRIPT
+  1. split the speech into sentences/utterances (pauses + punctuation)
+  2. build candidate clips that START at a sentence start and END at a sentence end
+  3. throw away promos / disclaimers / intros / outros
+  4. score each candidate: HOOK (first seconds), CLARITY (makes sense alone), VALUE (insight, numbers, story,
+     emotion), FLOW (speech pace, fillers, audio energy), FOCUS (one topic)
+  5. optional: Claude re-ranks the best candidates and writes the hook titles (better, but needs your API key)
+The score is an ESTIMATE of short-form potential from the text - it cannot see the video or predict the algorithm.
+"""
+import json
+import logging
+import math
+import re
+from collections import Counter
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import requests
+
+from app.utils.sync_tools import Word
+
+logger = logging.getLogger("clipper.viral")
+
+# ----------------------------------------------------------------------------- word lists
+STOP = set("""a an the and or but if so to of in on at for with from by is are was were be been it its this that these those i you he she
+we they me my your our their his her them as not no do does did have has had will would can could should just very really about into out up
+down over then than also more most some any all what when where who why how here there get got one like yeah okay right know mean kind sort
+thing things going gonna want need say said says""".split())
+
+PROMO_STRONG = re.compile(
+    r"(disclaimer|sponsor(ed)?|brought to you by|use (the )?(code|coupon)|promo code|discount code|link (is )?in the (description|bio)|"
+    r"subscribe|hit the bell|bell icon|like (and|&) share|like, share|thanks for watching|thank you for watching|"
+    r"don't forget to (like|subscribe)|follow us|follow me on|check out (my|our) (channel|course|website)|"
+    r"views expressed|opinions expressed|no (offence|offense) (is )?intended|private limited|all rights reserved|"
+    r"does not (intend|constitute)|for (general )?information(al)? (purposes )?only|terms and conditions)", re.I)
+PROMO_WEAK = re.compile(r"\b(welcome (back )?to|today's (episode|video|guest)|in this (episode|video)|before we (begin|start|get started)|"
+                        r"introduce|my guest|joining us|stay tuned|coming up|without further ado)\b", re.I)
+
+# generic spoken-English words that are never good topics / hashtags (kept separate from STOP so scoring is unchanged)
+GENERIC = set("""never always because people person stay stays staying entire whole every everything everyone everybody something anything nothing
+someone anyone nobody still after before again during while though although since until between among against around through across
+other others another such same different many much more most less least several enough almost already maybe perhaps probably actually
+really truly simply exactly definitely certainly basically literally honestly generally usually often sometimes today tomorrow yesterday
+always first second third fourth last next finally lastly start started starting stop stopped begin began take took taken taking make made
+making give gave given giving come came coming goes went gone doing done think thought thinking feel felt feeling look looked looking
+tell told telling talk talked talking speak spoke speaking show showed shown showing keep kept keeping seem seems seemed become became
+becomes believe believed understand understood happen happened happens happening matter matters able able better best worse worst
+little bigger smaller still ever even only just quite rather pretty very real good great bad nice well long short high low right wrong
+true false sure different possible important necessary able need needs needed want wants wanted like likes liked love loved hate hated
+know knows knew known mean means meant guess guessed remember remembered understand place places time times year years month months
+week weeks hour hours minute minutes moment moments life lives world thing things way ways part parts kind kinds sort sorts lot lots
+bit bits point points case cases fact facts reason reasons idea ideas problem problems question questions answer answers""".split())
+
+CONTINUATION = {"and", "but", "so", "because", "which", "that", "or", "then", "also", "cause", "plus", "anyway", "however", "yet"}
+DANGLING = {"this", "that", "it", "they", "he", "she", "those", "these", "them", "him", "her"}
+Q_START = {"how", "why", "what", "when", "who", "which", "is", "are", "do", "does", "did", "can", "will", "would", "should", "have", "ever"}
+HOOK_WORDS = {"never", "nobody", "everyone", "stop", "mistake", "mistakes", "wrong", "myth", "truth", "secret", "actually", "biggest",
+              "worst", "best", "only", "nothing", "everything", "always", "hardest", "easiest", "lie", "lies", "scared", "afraid",
+              "regret", "dangerous", "shocking", "unbelievable", "crazy", "insane",
+              # Hinglish / Hindi
+              "kyun", "kaise", "kya", "sach", "galti", "raaz", "kabhi", "koi", "क्यों", "कैसे", "क्या", "सच", "गलती", "राज़", "कभी"}
+IMPERATIVE = {"listen", "imagine", "look", "remember", "think", "consider", "picture", "stop", "start", "try", "ask", "here's", "heres"}
+VALUE_LIST = {"first", "second", "third", "step", "rule", "tip", "lesson", "reason", "principle", "formula", "habit", "framework"}
+VALUE_EXPLAIN = {"because", "means", "reason", "example", "instance", "therefore", "why", "result", "cause", "difference", "how"}
+VALUE_INSIGHT = {"realize", "realised", "realized", "learn", "learned", "learnt", "truth", "mistake", "secret", "key", "important",
+                 "principle", "understand", "discovered", "changed", "matters", "problem", "solution"}
+EMOTION = {"love", "fear", "hate", "afraid", "angry", "proud", "cry", "cried", "pain", "struggle", "struggled", "failed", "failure",
+           "lost", "alone", "happy", "sad", "scared", "dream", "dreams", "hope", "regret", "grateful", "ashamed"}
+FILLERS = {"um", "uh", "umm", "uhh", "erm", "hmm", "basically", "literally", "actually", "honestly"}
+
+_NUM = re.compile(r"\d")
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[^\w']", "", w.lower(), flags=re.UNICODE)
+
+
+# ----------------------------------------------------------------------------- segmentation
+def build_segments(words: Sequence[Word], gap: float = 0.55, max_words: int = 22) -> List[Dict]:
+    """Utterances: split at pauses, sentence punctuation, or when too long."""
+    segs: List[Dict] = []
+    cur: List[Word] = []
+    prev_punct = True
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        end_punct = w[2].rstrip().endswith((".", "?", "!", "।", "…"))
+        if nxt is None or end_punct or (nxt[0] - w[1]) >= gap or len(cur) >= max_words:
+            segs.append({"start": cur[0][0], "end": cur[-1][1], "words": cur, "text": " ".join(x[2] for x in cur),
+                         "gap_before": (cur[0][0] - words[i - len(cur)][1]) if i - len(cur) >= 0 else 9.0,
+                         "gap_after": (nxt[0] - cur[-1][1]) if nxt else 9.0, "punct_end": end_punct,
+                         "prev_punct": prev_punct})
+            prev_punct = end_punct
+            cur = []
+    return segs
+
+
+# ----------------------------------------------------------------------------- features
+def hook_score(text: str, first_seg_words: int) -> float:
+    toks = [_norm(w) for w in text.split()]
+    first = toks[0] if toks else ""
+    s = 0.0
+    if "?" in text or first in Q_START:
+        s += 0.35
+    if _NUM.search(text):
+        s += 0.20
+    if any(w in HOOK_WORDS for w in toks):
+        s += 0.25
+    if "you" in toks or "your" in toks:
+        s += 0.10
+    if first in IMPERATIVE:
+        s += 0.15
+    if first_seg_words <= 16:
+        s += 0.10
+    if first in CONTINUATION or first in DANGLING:
+        s -= 0.20                                   # starts mid-thought: weak hook
+    return max(0.0, min(1.0, s))
+
+
+def value_score(toks: List[str], text: str) -> float:
+    n = max(1, len(toks))
+    hits = sum(1 for w in toks if w in VALUE_LIST) * 1.5
+    hits += sum(1 for w in toks if w in VALUE_EXPLAIN)
+    hits += sum(1 for w in toks if w in VALUE_INSIGHT) * 1.5
+    hits += sum(1 for w in toks if w in EMOTION)
+    hits += len(_NUM.findall(text)) * 0.5
+    hits += len(re.findall(r"\b(when i|i was|one day|my (father|mother|friend|wife|husband|boss))\b", text.lower())) * 2
+    return min(1.0, (hits / n * 100) / 12.0)
+
+
+def flow_score(toks: List[str], dur: float, energy: Optional[float]) -> float:
+    wps = len(toks) / max(dur, 1)
+    pace = 1.0 - min(1.0, abs(wps - 2.8) / 2.0)
+    filler = sum(1 for w in toks if w in FILLERS) / max(1, len(toks))
+    s = pace - min(0.3, filler * 3)
+    if energy is not None:
+        s = 0.7 * s + 0.3 * energy
+    return max(0.0, min(1.0, s))
+
+
+def focus_score(toks: List[str]) -> float:
+    content = [w for w in toks if len(w) >= 4 and w not in STOP]
+    if len(content) < 8:
+        return 0.2
+    top3 = sum(c for _, c in Counter(content).most_common(3))
+    return min(1.0, top3 / len(content) * 4.0)
+
+
+def clarity_score(first: Dict, last: Dict) -> float:
+    s = 0.15
+    f0 = _norm(first["words"][0][2]) if first["words"] else ""
+    if first["gap_before"] >= 0.5 or first["prev_punct"]:
+        s += 0.35                                   # the clip starts right after a finished thought
+    if f0 not in CONTINUATION:
+        s += 0.25
+    if f0 in DANGLING:
+        s -= 0.15
+    if last["punct_end"] or last["gap_after"] >= 0.8:
+        s += 0.25
+    return max(0.0, min(1.0, s))
+
+
+def promo_hits(text: str) -> Tuple[int, int]:
+    return len(PROMO_STRONG.findall(text)), len(PROMO_WEAK.findall(text))
+
+
+# ----------------------------------------------------------------------------- candidates
+def generate_candidates(segs: List[Dict], target: float, total_dur: float,
+                        energy_at: Optional[Callable[[float, float], float]] = None) -> List[Dict]:
+    min_len, max_len = max(15.0, 0.6 * target), min(180.0, 1.45 * target)
+    # pre-compute per-segment promo flags so a whole region around a disclaimer is excluded
+    bad = []
+    for i, s in enumerate(segs):
+        strong, weak = promo_hits(s["text"])
+        bad.append(strong >= 1)
+    cands: List[Dict] = []
+    for i, first in enumerate(segs):
+        ends: List[Tuple[int, float]] = []
+        j = i
+        while j < len(segs):
+            dur = segs[j]["end"] - first["start"]
+            if dur > max_len:
+                break
+            if dur >= min_len and (segs[j]["punct_end"] or segs[j]["gap_after"] >= 0.8):
+                ends.append((j, dur))
+            j += 1
+        for jj, dur in ends[:8]:                                   # every natural end point is its own candidate
+            win = segs[i:jj + 1]
+            text = " ".join(s["text"] for s in win)
+            strong, weak = promo_hits(text)
+            if strong >= 1 or weak >= 3 or any(bad[i:jj + 1]):
+                continue                                          # promo / disclaimer / intro chatter: never a clip
+            toks = [_norm(w) for s in win for _, _, w in s["words"]]
+            head = " ".join(s["text"] for s in win[:2])
+            h = hook_score(head, len(win[0]["words"]))
+            v = value_score(toks, text)
+            en = energy_at(first["start"], segs[jj]["end"]) if energy_at else None
+            f = flow_score(toks, dur, en)
+            c = clarity_score(first, segs[jj])
+            fo = focus_score(toks)
+            raw = 0.34 * h + 0.20 * c + 0.22 * v + 0.14 * f + 0.10 * fo
+            raw *= 0.45 + 0.55 * min(1.0, v / 0.30)                # no insight / story / numbers = never a "strong" clip
+            raw *= 1.0 - 0.15 * min(1.0, abs(dur - target) / target)   # mild preference for the requested length
+            if weak >= 1:
+                raw *= 0.85
+            if first["start"] < 45:
+                raw *= 0.6                                        # cold-open / intro zone
+            if segs[jj]["end"] > total_dur - 60:
+                raw *= 0.7                                        # outro zone
+            cands.append({"start": first["start"], "end": segs[jj]["end"], "duration": dur, "text": text, "raw": raw,
+                          "hook": h, "value": v, "flow": f, "clarity": c, "focus": fo, "i": i, "j": jj,
+                          "words": [w for s in win for w in s["words"]]})
+    return cands
+
+
+def pick_top(cands: List[Dict], n: int, min_gap: float = 5.0) -> List[Dict]:
+    out: List[Dict] = []
+    for c in sorted(cands, key=lambda x: x["raw"], reverse=True):
+        if len(out) >= n:
+            break
+        if any(c["start"] < o["end"] + min_gap and c["end"] > o["start"] - min_gap for o in out):
+            continue
+        out.append(c)
+    return out
+
+
+def reason_for(c: Dict) -> str:
+    bits = []
+    if c["hook"] >= 0.45:
+        bits.append("strong opening line")
+    if c["clarity"] >= 0.75:
+        bits.append("makes sense on its own")
+    if c["value"] >= 0.45:
+        bits.append("packed with insight / numbers / story")
+    elif c["value"] >= 0.25:
+        bits.append("some concrete value")
+    if c["flow"] >= 0.6:
+        bits.append("good speaking pace")
+    if c["focus"] >= 0.6:
+        bits.append("sticks to one topic")
+    return ("Why: " + ", ".join(bits) + ".") if bits else "Why: decent standalone segment, weaker hook - consider editing the title."
+
+
+def tier_for(rating: int) -> Tuple[str, str]:
+    if rating >= 85:
+        return "Top Pick", "badge-viral"
+    if rating >= 70:
+        return "Strong", "badge-high"
+    if rating >= 55:
+        return "Decent", "badge-strong"
+    return "Weak", "badge-good"
+
+
+# ----------------------------------------------------------------------------- hook title (offline)
+def hook_title_offline(text: str, max_chars: int = 60) -> str:
+    sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", text) if s.strip()]
+    if not sents:
+        return text[:max_chars]
+    # prefer the first sentence that is a question / has a hook word, among the first 3; else the first
+    def score(s):
+        toks = [_norm(w) for w in s.split()]
+        return hook_score(s, len(toks)) - (0.15 if len(s) > 90 else 0)
+    # the banner shows in the first 3 s, so it must match what is said first: the opening sentence gets a bonus
+    best = max(sents[:2], key=lambda s: score(s) + (0.15 if s is sents[0] else 0.0))
+    best = re.sub(r"^(and|but|so|because|well|okay|ok|yeah|um|uh)[, ]+", "", best, flags=re.I).strip()
+    if len(best) <= max_chars:
+        return best[:1].upper() + best[1:]
+    cut = best[:max_chars].rsplit(" ", 1)[0].rstrip(",;:-")
+    return (cut[:1].upper() + cut[1:]) + "…"
+
+
+# ----------------------------------------------------------------------------- optional LLM re-rank (Claude)
+MODEL = "claude-haiku-5-5"
+URL = "https://api.anthropic.com/v1/messages"
+
+
+def _llm_prompt(cands: List[Dict], niche_hint: str) -> str:
+    items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1100]}" for k, c in enumerate(cands))
+    return f"""You are an expert short-form video editor (YouTube Shorts / Instagram Reels).
+Below are candidate segments cut from one long video{(' (' + niche_hint + ')') if niche_hint else ''}.
+Rate each for STANDALONE short-form potential. Criteria: strong first 3 seconds, makes sense without context, a clear insight/story/emotion,
+no ads/sponsor/disclaimer/intro chatter, can be understood in under 60 seconds. Be strict: most segments deserve 40-70.
+Write a hook title in the SAME LANGUAGE as the segment (max 60 characters, truthful to what is said, no clickbait lies).
+
+{items}
+
+Reply ONLY with JSON (no markdown): {{"clips":[{{"id":0,"score":0-100,"hook_title":"...","reason":"max 140 chars"}}]}}"""
+
+
+def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: int = 45) -> Optional[Dict[int, Dict]]:
+    if not api_key or not cands:
+        return None
+    try:
+        r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
+                          "content-type": "application/json"},
+                          json={"model": MODEL, "max_tokens": 1800, "messages": [{"role": "user", "content": _llm_prompt(cands, niche_hint)}]})
+        r.raise_for_status()
+        text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+        data = json.loads(text[text.index("{"): text.rindex("}") + 1])
+        out: Dict[int, Dict] = {}
+        for it in data.get("clips", []):
+            k = int(it["id"])
+            if 0 <= k < len(cands):
+                out[k] = {"score": max(0, min(100, int(it["score"]))), "hook_title": str(it.get("hook_title", ""))[:70].strip(),
+                          "reason": str(it.get("reason", ""))[:160].strip()}
+        return out or None
+    except Exception as e:
+        logger.warning("LLM re-rank failed (%s) - using offline scores", e)
+        return None
+
+
+# ----------------------------------------------------------------------------- main entry
+def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, total_dur: float,
+                 energy_at: Optional[Callable[[float, float], float]] = None,
+                 api_key: str = "", niche_hint: str = "") -> Dict:
+    segs = build_segments(words)
+    cands = generate_candidates(segs, float(clip_duration), total_dur, energy_at)
+    if not cands:
+        return {"clips": [], "engine": "offline", "note": "No clean standalone moment found (all candidates looked like intro/promo or were too short)."}
+    pool = pick_top(cands, max(max_clips * 2, 8))
+    llm = llm_rerank(api_key, pool[:12], niche_hint) if api_key else None
+    results = []
+    for k, c in enumerate(pool):
+        rating = int(round(100 * min(0.98, max(0.0, c["raw"]) * 1.08)))
+        title, reason = hook_title_offline(c["text"]), reason_for(c)
+        if llm and k in llm:
+            rating = int(round(0.65 * llm[k]["score"] + 0.35 * rating))
+            title = llm[k]["hook_title"] or title
+            reason = ("Why: " + llm[k]["reason"]) if llm[k]["reason"] else reason
+        c.update(rating=max(20, min(99, rating)), hook_title=title, reason=reason)
+        results.append(c)
+    results.sort(key=lambda x: x["rating"], reverse=True)
+    final = pick_top([dict(r, raw=r["rating"]) for r in results], max_clips)
+    return {"clips": final, "engine": "claude" if llm else "offline", "note": ""}

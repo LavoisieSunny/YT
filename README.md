@@ -30,3 +30,27 @@ Check `http://127.0.0.1:8765/api/health` to see which optional features are avai
 ## Verification Status
 - **Automated offline test suite**: Verified (42/42 tests pass).
 - **UNVERIFIED until tested on live Windows target**: Real YouTube/Instagram downloads; Pollinations and edge-tts availability and Hindi voice names; faster-whisper on real speech and Hindi; pywebview native file dialog integration; PyInstaller built standalone exe execution.
+
+
+---------------------------------------------------------------------------------------------------
+## Shorts & Reels Studio (clipper) - how it really works
+
+Paste a YouTube link (or choose a video file) and press **Find best moments**:
+
+1. **Transcript** - YouTube captions are used when they exist (no model, ~2 s). Otherwise the audio is transcribed locally with
+   `faster-whisper` (CPU, int8; the model downloads on first use). A `.srt` next to a local video is used automatically.
+2. **Moment finder** - reads the TEXT: splits it into sentences, builds clips that start and end on sentence boundaries, discards
+   ads / sponsor reads / disclaimers / intro chatter, and scores hook, clarity, value, flow and focus. Weak candidates (< 40) are hidden.
+   With a Claude API key (Settings) the best candidates are re-ranked and the hook titles are written by the model.
+3. **Reel** - speaker on top (face-tracked), automatic diagram cards on the bottom (steps / key points / compare / big number, timed to
+   what is being said), word-by-word highlighted captions from the real transcript, hook banner, loudness-normalised audio.
+4. **Post kit** - 3 YouTube titles, 3 Instagram hooks, YouTube description, Instagram caption and 30 lowercase hashtags
+   (+ the 15 YouTube / 5 Instagram subsets). One click copies each.
+
+Limits (be aware):
+- The rating is an ESTIMATE from the transcript. It cannot see the video or predict the algorithm.
+- Offline titles/cards are rule-based. A Claude key makes them noticeably cleaner.
+- Diagram cards are generated info-cards (text + shapes), not AI-drawn illustrations.
+- Download safeguard: clips are cut from a verified section download, or from the full cached video with an exact seek.
+- UNVERIFIED on a real machine: live YouTube caption fetching, local Whisper speed/accuracy, Claude calls, Hindi card fonts
+  (needs a Devanagari font such as Nirmala UI), face tracking on Windows.

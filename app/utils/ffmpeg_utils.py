@@ -115,7 +115,7 @@ def _popen_flags() -> int:
 
 # --------------------------------------------------------------------------- running
 def run_ffmpeg(args: Sequence[str], what: str = "FFmpeg", cwd: Optional[Path] = None,
-               timeout: Optional[int] = 60 * 60, expected: Optional[float] = None) -> None:
+               timeout: Optional[int] = 60 * 60, expected: Optional[float] = None, stall: Optional[int] = 180) -> None:
     """args = everything AFTER 'ffmpeg'.  expected = length (s) of the OUTPUT -> drives the progress bar.
     Streams ffmpeg's `-progress` output, supports cancel (jobs.cancel kills the process)."""
     from app import jobs
@@ -127,20 +127,41 @@ def run_ffmpeg(args: Sequence[str], what: str = "FFmpeg", cwd: Optional[Path] = 
     err: List[str] = []
     t = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)   # drain stderr: a full pipe would stall ffmpeg
     t.start()
-    deadline = time.time() + (timeout or 10 ** 9)
+    state = {"killed": ""}
+
+    def _kill(reason: str):
+        state["killed"] = reason
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    # Watchdog: a hung ffmpeg (no output at all) used to block this function forever, because the timeout was only
+    # checked when a progress line arrived.  A timer kills the process no matter what.
+    watchdog = threading.Timer(timeout or 10 ** 6, _kill, args=("timed out",))
+    watchdog.daemon = True
+    watchdog.start()
+    last_advance, last_us = time.time(), -1
     try:
         for line in proc.stdout:
-            if expected and line.startswith("out_time_us="):
+            if line.startswith("out_time_us="):
                 try:
-                    jobs.report_fraction(int(line.split("=", 1)[1]) / 1e6 / expected * 0.99)
+                    us = int(line.split("=", 1)[1])
                 except ValueError:
-                    pass
-            if time.time() > deadline:
-                proc.kill()
+                    us = last_us
+                if us > last_us:
+                    last_us, last_advance = us, time.time()
+                    if expected:
+                        jobs.report_fraction(us / 1e6 / expected * 0.99)
+            if stall and time.time() - last_advance > stall:           # output position has not moved for `stall` seconds
+                _kill("stalled (no progress)")
         proc.wait()
     finally:
+        watchdog.cancel()
         t.join(timeout=5)
         jobs.detach_process()
+    if state["killed"] and not jobs.cancelled():
+        raise FFmpegError(f"{what} {state['killed']} - ffmpeg was stopped. Check that the clip really exists inside the source video.")
     if jobs.cancelled():
         raise jobs.Cancelled()
     if proc.returncode != 0:
@@ -308,7 +329,7 @@ def write_ass(path: Path, cues: List[Tuple[float, float, str]], width: int, heig
 
 def write_ass_events(path: Path, events: Sequence[Tuple[float, float, str]], width: int, height: int,
                      font_size: int, primary_hex: str, secondary_hex: str = "#FFFFFF",
-                     outline_hex: str = "#000000", margin_v: int = 330) -> Path:
+                     outline_hex: str = "#000000", margin_v: int = 330, font_name: Optional[str] = None) -> Path:
     safe = []
     for s, e, txt in events:
         t = txt.replace("\n", r"\N")
@@ -319,7 +340,7 @@ def write_ass_events(path: Path, events: Sequence[Tuple[float, float, str]], wid
         "[V4+ Styles]\n"
         "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
         "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
-        f"Style: Main,{ass_font_name()},{font_size},{_ass_color(primary_hex)},{_ass_color(secondary_hex)},{_ass_color(outline_hex)},"
+        f"Style: Main,{font_name or ass_font_name()},{font_size},{_ass_color(primary_hex)},{_ass_color(secondary_hex)},{_ass_color(outline_hex)},"
         f"&H64000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,{margin_v},1\n\n"
         "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
         + "\n".join(safe) + "\n"

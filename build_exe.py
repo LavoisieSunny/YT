@@ -35,6 +35,8 @@ def build_executable():
         "--exclude-module=yt_dlp", "--hidden-import=webview",
         "--hidden-import=cv2", "--collect-data=cv2",          # face model (haarcascade xml) must be bundled
         "--hidden-import=win32com.client",
+        "--hidden-import=PIL", "--hidden-import=PIL.ImageFont",           # diagram cards
+        "--collect-all=faster_whisper", "--collect-all=ctranslate2",     # local transcription (adds ~150-250 MB to the build)
         *[f"--hidden-import={m}" for m in YTDLP_NEEDS],
     ]
     if bin_dir.exists():

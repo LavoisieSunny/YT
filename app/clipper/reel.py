@@ -1,0 +1,178 @@
+"""
+Reel renderer: speaker on top, auto-generated diagram cards on the bottom, word-by-word captions, hook banner.
+
+Layouts
+  visual_split : top 50 % = speaker (face-tracked, wide crop so two people fit), bottom 50 % = timed diagram cards   (default)
+  speaker_full : full-screen 9:16 face-tracked speaker + captions (no cards)
+All geometry is computed from the real source size (works for 720p / 1080p / 4K / vertical sources).
+"""
+import logging
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from app import jobs
+from app.clipper.engine import _SUB_STYLES, _cues_from_words, _transcribe_words, detect_active_speaker_crop, get_temp_dir
+from app.clipper.source import get_clip_source
+from app.clipper.visuals import plan_cards, render_card, _has_devanagari
+from app.config import BASE_DIR, get_settings
+from app.utils.ffmpeg_utils import (ensure_disk, even_cues, ffmpeg_threads, filter_path, find_font, heavy_job, probe,
+                                    run_ffmpeg, safe_unlink, strip_emoji, wrap_text, write_ass, write_ass_events,
+                                    write_text_file)
+from app.utils.sync_tools import karaoke_events
+
+logger = logging.getLogger("clipper.reel")
+FPS = 30
+
+
+def _even(x: float) -> int:
+    return int(x) // 2 * 2
+
+
+def _hindi_font() -> Optional[str]:
+    return "Nirmala UI" if __import__("sys").platform == "win32" else "Noto Sans Devanagari"
+
+
+def render_reel(source: str, start: float, duration: float, words_abs: Sequence[Tuple[float, float, str]],
+                hook_title: str = "", layout: str = "visual_split", caption_style: str = "karaoke_yellow",
+                caption_mode: str = "auto", custom_text: str = "", visuals: bool = True,
+                cards: Optional[List[Dict]] = None, out_path: Optional[Path] = None, draft: bool = False,
+                face_track: bool = True, burn_hook: bool = True, notes: Optional[List[str]] = None,
+                cache_dir: Optional[Path] = None) -> Dict:
+    notes = notes if notes is not None else []
+    duration = max(5.0, min(float(duration), 180.0))
+    if draft:
+        duration = min(duration, 10.0)
+    temp = get_temp_dir(BASE_DIR)
+    cache_dir = cache_dir or temp
+    stamp = int(time.time() * 1000)
+    OW, OH = (540, 960) if draft else (1080, 1920)
+    TOP = OH // 2
+    BOT = OH - TOP
+    api_key = (get_settings().get("anthropic_api_key") or "").strip()
+    made: List[Path] = []
+
+    with heavy_job():
+        src_tmp: List[Path] = []
+        try:
+            ensure_disk(out_path.parent if out_path else temp, 2.0)
+            with jobs.span(0, 25):
+                src, seek, src_tmp = get_clip_source(source, start, duration, cache_dir)
+            info = probe(str(src))
+            if not info["has_video"]:
+                raise ValueError("The selected file has no video stream.")
+            if info["duration"] and seek >= info["duration"] - 1.0:
+                raise ValueError(f"This clip starts at {int(seek)}s but the video file is only {int(info['duration'])}s long. "
+                                 "Re-run the analysis (the source may have changed).")
+            W, H = info["width"], info["height"]
+
+            # ---- words relative to the clip
+            words = [(max(0.0, a - start), b - start, t) for a, b, t in words_abs if a >= start - 0.05 and b <= start + duration + 0.15]
+            if not words and caption_mode == "auto" and not draft:
+                words = _transcribe_words(src, seek, duration, get_settings().get("whisper_model", "base"), temp, notes)
+            hindi = _has_devanagari(" ".join(w[2] for w in words) + custom_text + hook_title)
+
+            # ---- visual cards
+            used_layout = layout
+            card_files: List[Tuple[Path, float, float]] = []
+            if layout == "visual_split":
+                plan = cards if cards else (plan_cards(words, duration, api_key) if (visuals and words) else [])
+                for i, c in enumerate(plan):
+                    a, b = max(0.3, float(c.get("start", 0))), min(duration - 0.1, float(c.get("end", 0)))
+                    if b - a < 1.5:
+                        continue
+                    png = temp / f"card_{stamp}_{i}.png"
+                    render_card(c, png); made.append(png)
+                    card_files.append((png, a, b))
+                if not card_files:
+                    used_layout = "speaker_full"
+                    notes.append("No diagram cards could be built for this clip (not enough speech) - used the full-screen speaker layout.")
+            else:
+                used_layout = "speaker_full"
+            split = used_layout == "visual_split"
+
+            # ---- geometry
+            if split:
+                aspect = OW / TOP
+                cw = min(W, _even(H * aspect)); ch = min(H, _even(cw / aspect)); cw = _even(ch * aspect) if ch < H else cw
+            else:
+                cw, ch = _even(H * 9 / 16), H
+                if cw > W:
+                    cw, ch = _even(W), _even(W * 16 / 9)
+            cx = max(0, (W - cw) // 2)
+            if face_track and W > cw + 4:
+                with jobs.span(25, 30):
+                    cx = detect_active_speaker_crop(src, seek, duration, W, H, notes, crop_w=cw)
+            cy = max(0, (H - ch) // 2)
+            chain = []
+            if split:
+                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{TOP},setsar=1[top]")
+                chain.append(f"color=c=0x0b0f1a:s={OW}x{BOT}:r={FPS}[panel]")
+                prev = "panel"
+                for k, (png, a, b) in enumerate(card_files):
+                    chain.append(f"[{k + 1}:v]format=rgba,scale={OW}:{BOT},fade=t=in:st=0:d=0.3:alpha=1,"
+                                 f"fade=t=out:st={max(0.1, b - a - 0.3):.2f}:d=0.3:alpha=1,setpts=PTS+{a:.2f}/TB[c{k}]")
+                    chain.append(f"[{prev}][c{k}]overlay=0:0:eof_action=pass[p{k}]")
+                    prev = f"p{k}"
+                chain.append(f"[top][{prev}]vstack=inputs=2:shortest=1[v1]")
+            else:
+                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{OH},setsar=1[v1]")
+            cur = "v1"
+
+            # ---- hook banner (first 3.5 s)
+            hook_txt = None
+            hook = strip_emoji(hook_title or "")
+            if burn_hook and hook:
+                hook_txt = write_text_file("\n".join(wrap_text(hook, 24 if not hindi else 20)[:3]), temp); made.append(hook_txt)
+                fs = int((50 if split else 56) * OW / 1080)
+                y = int((70 if split else 260) * OH / 1920)
+                chain.append(f"[{cur}]drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(hook_txt)}':reload=0:expansion=none:"
+                             f"fontsize={fs}:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw={int(16 * OW / 1080)}:line_spacing=8:"
+                             f"x=(w-text_w)/2:y={y}:enable='between(t,0,3.5)'[v_hook]")
+                cur = "v_hook"
+
+            # ---- captions
+            ass = temp / f"subs_{stamp}.ass"; made.append(ass)
+            color, size = _SUB_STYLES.get(caption_style, _SUB_STYLES["karaoke_yellow"])
+            size = max(26, int(size * OW / 1080))
+            margin_v = (BOT + int(34 * OH / 1920)) if split else int(330 * OH / 1920)
+            font_name = _hindi_font() if hindi else None
+            cap_kind = "none"
+            if caption_mode == "custom" and custom_text.strip():
+                write_ass(ass, even_cues(strip_emoji(custom_text), duration, 4), OW, OH, size, color, "#000000", margin_v=margin_v, upper=not hindi)
+                cap_kind = "custom"
+            elif caption_mode != "off" and words:
+                up = [(a, b, t if hindi else t.upper()) for a, b, t in words]
+                if caption_style.startswith("karaoke"):
+                    write_ass_events(ass, karaoke_events(up, per_chunk=3), OW, OH, size, color, secondary_hex="#FFFFFF", margin_v=margin_v, font_name=font_name)
+                else:
+                    write_ass(ass, _cues_from_words(words), OW, OH, size, color, "#000000", margin_v=margin_v, upper=not hindi)
+                cap_kind = "karaoke" if caption_style.startswith("karaoke") else "words"
+            elif caption_mode != "off":
+                notes.append("No transcript for this clip, so no captions were burned in.")
+            if cap_kind != "none":
+                chain.append(f"[{cur}]subtitles={ass.name}[vout]")
+                final_map = "[vout]"
+            else:
+                final_map = f"[{cur}]"
+
+            # ---- encode
+            out_path = Path(out_path or (BASE_DIR / "downloads" / "Viral_Clips" / f"Reel_{stamp}.mp4"))
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            audio = []
+            if info.get("has_audio"):
+                audio = (["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if not draft else []) + ["-c:a", "aac", "-b:a", "192k"]
+            args = ["-ss", f"{seek:.3f}", "-i", str(Path(src).resolve())]
+            for png, a, b in card_files:
+                args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.2f}", "-i", str(png.resolve())]
+            args += ["-filter_complex", ";".join(chain), "-map", final_map, "-map", "0:a:0?", "-t", f"{duration:.2f}",
+                     "-c:v", "libx264", "-preset", "ultrafast" if draft else "veryfast", "-crf", "30" if draft else "20",
+                     "-pix_fmt", "yuv420p", "-r", str(FPS), *audio, "-movflags", "+faststart", "-threads", str(ffmpeg_threads()), str(out_path.resolve())]
+            with jobs.span(30, 100):
+                run_ffmpeg(args, what="Reel render", cwd=temp, expected=duration)
+            if not out_path.exists() or out_path.stat().st_size == 0:
+                raise RuntimeError("Render failed: output was not created.")
+            return {"path": str(out_path.resolve()), "layout": used_layout, "captions": cap_kind, "cards": len(card_files), "duration": duration}
+        finally:
+            safe_unlink(*made, *src_tmp)
+
