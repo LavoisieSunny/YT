@@ -78,6 +78,24 @@ def _atomic_write_json(path: Path, data) -> None:
     os.replace(tmp, path)   # atomic: a crash can never leave a half-written JSON file
 
 
+def _load_dotenv() -> dict:
+    """Reads key=value pairs from a .env file in the project root if present."""
+    env_file = BUNDLE_DIR / ".env"
+    if not env_file.exists():
+        return {}
+    res = {}
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            res[k.strip().lower()] = v.strip().strip("'\"")
+    except Exception:
+        pass
+    return res
+
+
 def get_settings() -> dict:
     settings = {k: copy.deepcopy(v[1]) for k, v in _SETTINGS_SCHEMA.items()}
     with _io_lock:
@@ -90,6 +108,24 @@ def get_settings() -> dict:
                         settings[k] = v
             except Exception:
                 pass
+
+    # Allow .env file or OS environment variables to populate settings
+    dotenv_vals = _load_dotenv()
+    for k in _SETTINGS_SCHEMA:
+        # Check .env first, then os.environ (case-insensitive: e.g. YOUTUBE_API_KEY or youtube_api_key)
+        val = dotenv_vals.get(k) or os.environ.get(k.upper()) or os.environ.get(k)
+        if val is not None and not settings.get(k):
+            expected_type = _SETTINGS_SCHEMA[k][0]
+            try:
+                if expected_type is bool:
+                    settings[k] = str(val).lower() in ("1", "true", "yes")
+                elif expected_type is int:
+                    settings[k] = int(val)
+                elif expected_type is str:
+                    settings[k] = str(val)
+            except Exception:
+                pass
+
     return settings
 
 
