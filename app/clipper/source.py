@@ -82,9 +82,9 @@ def download_audio_only(url: str, cache_dir: Path) -> Path:
 def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optional[Path]:
     """Section download via yt-dlp (+ffmpeg).  Returns the file or None."""
     try:
-        opts = {**_BASE, "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
+        opts = {**_BASE, "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
                 "outtmpl": str(out_stem) + ".%(ext)s", "merge_output_format": "mp4", "overwrites": True,
-                "download_ranges": yt_dlp.utils.download_range_func([], [(s0, s1)]), "force_keyframes_at_cuts": True}
+                "download_ranges": yt_dlp.utils.download_range_func([], [(s0, s1)]), "force_keyframes_at_cuts": False}
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([url])
         return _find(out_stem.parent, out_stem.name)

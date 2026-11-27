@@ -363,12 +363,12 @@ def _download_target_segment_ytdlp(url: str, start_time: float, duration: float,
     stem = out_file.with_suffix("")
     opts = {
         **_YDL_BASE,
-        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
         # FIX: template had no %(ext)s, so the resulting file name/extension was unpredictable
         "outtmpl": str(stem) + ".%(ext)s",
         "merge_output_format": "mp4",
         "download_ranges": yt_dlp.utils.download_range_func([], [(start_time, start_time + duration + 1.0)]),
-        "force_keyframes_at_cuts": True,
+        "force_keyframes_at_cuts": False,
         "overwrites": True,
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
