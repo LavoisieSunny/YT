@@ -510,6 +510,8 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
             "noplaylist": True,
             "restrictfilenames": False,
             "windowsfilenames": True,
+            "concurrent_fragment_downloads": 4,
+            "http_chunk_size": 10485760,
             "progress_hooks": [ydl_progress_hook],
             "quiet": True,
             "no_warnings": True,

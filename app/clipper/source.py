@@ -8,6 +8,7 @@ NOW: (1) try a section download, (2) VERIFY its length with ffprobe, (3) if the 
 once into the cache and cut locally with an exact `-ss`.  Local files are cut directly.
 """
 import logging
+import subprocess
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -80,7 +81,37 @@ def download_audio_only(url: str, cache_dir: Path) -> Path:
 
 
 def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optional[Path]:
-    """Section download via yt-dlp (+ffmpeg).  Returns the file or None."""
+    """Section download via direct stream cutting (+yt-dlp fallback).  Returns the file or None."""
+    # Method 1: Direct stream URL extraction + FFmpeg range cut (fastest, never downloads full video)
+    try:
+        opts = {**_BASE, "skip_download": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            formats = info.get("formats", []) if info else []
+            vf = [f for f in formats if f.get("vcodec") != "none" and f.get("height") and f.get("height") <= 1080 and f.get("url")]
+            af = [f for f in formats if f.get("acodec") != "none" and f.get("url")]
+            if vf:
+                v_cand = sorted(vf, key=lambda x: (x.get("height", 0), x.get("tbr", 0) or 0))[-1]
+                target_out = out_stem.with_suffix(".mp4")
+                if af:
+                    a_cand = sorted(af, key=lambda x: x.get("tbr", 0) or x.get("abr", 0) or 0)[-1]
+                    cmd = [
+                        "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
+                        "-ss", str(s0), "-to", str(s1), "-i", a_cand["url"],
+                        "-c:v", "copy", "-c:a", "aac", "-shortest", str(target_out)
+                    ]
+                else:
+                    cmd = [
+                        "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
+                        "-c", "copy", str(target_out)
+                    ]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if res.returncode == 0 and target_out.exists() and target_out.stat().st_size > 10000:
+                    return target_out
+    except Exception as e:
+        logger.warning("direct stream cut failed: %s", e)
+
+    # Method 2: Standard yt-dlp range download fallback
     try:
         opts = {**_BASE, "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
                 "outtmpl": str(out_stem) + ".%(ext)s", "merge_output_format": "mp4", "overwrites": True,
