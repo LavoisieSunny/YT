@@ -448,30 +448,39 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
                     "preferredquality": "320",
                 })
         else:
-            # Video format selection (every alternative has explicit video+audio so yt-dlp never falls back to audio-only):
-            # 1. 4K Ultra HD Video with High-Bitrate Studio Audio (384k AAC)
-            if format_id == "video_4k_lossless":
-                format_spec = f"bv*[height<=2160]+({best_audio_hq})/bv*+({best_audio_hq})/b[height<=2160]/b"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "384k"]
-                }
-            # 2. Video with Present Original Audio (Bit-for-bit direct stream copy)
+            # Video format selection:
+            # Prefer native MP4-compatible streams (H.264 avc1 for <=1080p, VP9/any for 2K/4K) + native M4A non-DRC audio
+            # so yt-dlp merges with pure `-c copy` (zero re-encoding, instant merge, exact A/V sync).
+            if format_id in ("video_4k_lossless", "video_2160"):
+                format_spec = (
+                    f"bv*[height<=2160][vcodec^=avc1]+({best_audio_m4a})/"
+                    f"bv*[height<=2160][vcodec^=vp9]+({best_audio_m4a})/"
+                    f"bv*[height<=2160]+({best_audio_m4a})/"
+                    f"bv*[height<=2160]+({best_audio_hq})/"
+                    f"b[height<=2160]/b"
+                )
             elif format_id == "video_original_audio":
-                format_spec = f"bv*[ext=mp4]+({best_audio_m4a})/bv*+({best_audio_m4a})/bv*+ba/b"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "copy"]
-                }
-            elif format_id in ("video_2160", "video_1440", "video_1080", "video_720"):
+                format_spec = (
+                    f"bv*[vcodec^=avc1]+({best_audio_m4a})/"
+                    f"bv*[ext=mp4]+({best_audio_m4a})/"
+                    f"bv*+({best_audio_m4a})/"
+                    f"bv*+ba/b"
+                )
+            elif format_id in ("video_1440", "video_1080", "video_720"):
                 max_h = format_id.split("_")[1]
-                format_spec = f"bv*[height<={max_h}]+({best_audio_hq})/b[height<={max_h}]/bv*+({best_audio_hq})/b"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
-                }
+                format_spec = (
+                    f"bv*[height<={max_h}][vcodec^=avc1]+({best_audio_m4a})/"
+                    f"bv*[height<={max_h}][ext=mp4]+({best_audio_m4a})/"
+                    f"bv*[height<={max_h}]+({best_audio_m4a})/"
+                    f"bv*[height<={max_h}]+({best_audio_hq})/"
+                    f"b[height<={max_h}]/b"
+                )
             else:
-                format_spec = f"bv*+({best_audio_hq})/b"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
-                }
+                format_spec = (
+                    f"bv*[vcodec^=avc1]+({best_audio_m4a})/"
+                    f"bv*+({best_audio_m4a})/"
+                    f"bv*+({best_audio_hq})/b"
+                )
 
         out_template = str(out_dir / "%(title).200B [%(id)s].%(ext)s")
 
@@ -506,11 +515,9 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
             "restrictfilenames": False,
             "windowsfilenames": True,
             "concurrent_fragment_downloads": 4,
-            "http_chunk_size": 10485760,
             "progress_hooks": [ydl_progress_hook],
             "merge_output_format": "mp4" if not is_audio else None,
             "postprocessors": postprocessors,
-            "postprocessor_args": postprocessor_args,
         }
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
