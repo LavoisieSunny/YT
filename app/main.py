@@ -99,6 +99,8 @@ class TransformRequest(BaseModel):
     profile_id: str
     pitch_shift: int = 0
     lyrics: Optional[str] = ""
+    new_instruments: bool = True
+    music_style: str = ""
     background: bool = False
     channel: str = ""
 
@@ -648,11 +650,22 @@ def api_ai_transform(req: TransformRequest):
     def work():
         ensure_disk(out_dir, 2.0)
         try:
-            stems = client.separate_stems_cloud(src, out_dir / "stems")
-            new_song = client.transform_voice(stems["vocals"], stems["instrumental"], req.profile_id,
-                                              req.pitch_shift, req.lyrics or "", out_dir)
+            cover = client.generate_ai_cover_colab(
+                src, req.profile_id, req.pitch_shift, req.new_instruments, req.music_style, out_dir
+            )
+            if cover:
+                new_song = cover["filepath"]
+                method = cover["method"]
+            else:
+                stems = client.separate_stems_cloud(src, out_dir / "stems")
+                new_song = client.transform_voice(stems["vocals"], stems["instrumental"], req.profile_id,
+                                                  req.pitch_shift, req.lyrics or "", out_dir)
+                method = stems.get("method")
+            _history("ai_cover", Path(new_song).name, "AI Cover & Vocal Studio",
+                     "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600",
+                     f"mp3_{method}", Path(new_song), req.audio_path)
             return {"status": "success", "filepath": new_song, "filename": Path(new_song).name,
-                    "stem_method": stems.get("method"), "stream_url": _stream_url(new_song)}
+                    "stem_method": method, "stream_url": _stream_url(new_song)}
         except Exception as e:
             _fail(e)
 

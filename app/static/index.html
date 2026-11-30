@@ -395,9 +395,25 @@
             </div>
           </div>
 
+          <div class="toggle-group" style="margin-bottom: 10px;">
+            <label class="toggle-switch">
+              <input type="checkbox" id="chkNewInstruments" checked>
+              <span class="slider-toggle"></span>
+            </label>
+            <div class="toggle-label">
+              <strong>Generate Brand-New Background Instruments (Colab GPU)</strong>
+              <span>Uses Seed-VC (new singer) + MusicGen-Melody (new instruments, same tune)</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>New Instrument Style (Optional, for Colab GPU)</label>
+            <input type="text" id="aiMusicStyleInput" placeholder="e.g. warm acoustic worship piano, soft strings, gentle drums">
+          </div>
+
           <div class="form-group">
             <label>Song Lyrics (Reference)</label>
-            <textarea id="aiLyricsInput" rows="3" placeholder="Paste lyrics here to anchor vocal structure..."></textarea>
+            <textarea id="aiLyricsInput" rows="2" placeholder="Paste lyrics here to anchor vocal structure..."></textarea>
           </div>
 
           <button class="btn-secondary btn-generate" id="btnGenerateAICover">

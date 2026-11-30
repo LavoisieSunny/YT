@@ -817,6 +817,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (aiTransformResultCard) aiTransformResultCard.style.display = 'none';
 
     try {
+      const chkNewInst = document.getElementById('chkNewInstruments');
+      const aiStyleInp = document.getElementById('aiMusicStyleInput');
       const resp = await fetch('/api/ai/transform', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -824,7 +826,10 @@ document.addEventListener('DOMContentLoaded', () => {
           audio_path: audioPath,
           profile_id: selectedVoiceProfileId,
           pitch_shift: parseInt(pitchSlider.value),
-          lyrics: aiLyricsInput.value
+          lyrics: aiLyricsInput.value,
+          new_instruments: chkNewInst ? chkNewInst.checked : true,
+          music_style: aiStyleInp ? aiStyleInp.value.trim() : '',
+          channel: currentChannel()
         })
       });
 

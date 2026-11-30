@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-from app.config import get_settings
+from app.config import BUNDLE_DIR, get_settings
 from app.utils.ffmpeg_utils import run_ffmpeg, heavy_job, safe_unlink, FFmpegError, probe
 
 logger = logging.getLogger("ai_music")
@@ -316,3 +316,53 @@ class CloudAIMusicClient:
                 run_ffmpeg(["-i", vocals_path, "-i", instrumental_path, "-filter_complex", fc,
                             "-map", "[out]", "-ar", "44100", "-b:a", "320k", str(final)], what="Voice preset remix")
         return str(final)
+
+    def generate_ai_cover_colab(
+        self,
+        input_audio_path: str,
+        profile_id: str,
+        pitch_shift: int = 0,
+        new_instruments: bool = True,
+        music_style: str = "",
+        output_dir: Optional[Path] = None,
+    ) -> Optional[Dict[str, str]]:
+        """
+        Full Colab GPU AI Cover (Demucs + Seed-VC new singer + optional MusicGen-Melody new instruments).
+        Returns None if COLAB_API_URL is unset or does not expose `/ai_cover`.
+        """
+        colab_url = (get_settings().get("colab_api_url") or "").strip().rstrip("/")
+        if not colab_url:
+            return None
+
+        out_dir = output_dir or Path(input_audio_path).parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ref_path = BUNDLE_DIR / "app" / "static" / "voice_samples" / f"{profile_id}.mp3"
+        if not ref_path.exists():
+            ref_path = BUNDLE_DIR / "app" / "static" / "voice_samples" / "american_pop.mp3"
+
+        style = (music_style or "").strip() or "warm acoustic worship piano, soft strings, gentle drums, studio quality"
+        try:
+            from gradio_client import Client, handle_file
+            client = Client(colab_url)
+            result = client.predict(
+                song_audio=handle_file(input_audio_path),
+                target_voice_ref=handle_file(str(ref_path)) if ref_path.exists() else None,
+                pitch_shift=int(max(-12, min(12, pitch_shift))),
+                generate_new_instruments=bool(new_instruments),
+                music_style_prompt=style,
+                api_name="/ai_cover",
+            )
+            cover_wav = result[0] if isinstance(result, (list, tuple)) else result
+            if cover_wav and os.path.exists(str(cover_wav)):
+                final_mp3 = out_dir / f"ai_cover_{profile_id}_{int(time.time())}.mp3"
+                with heavy_job():
+                    run_ffmpeg([
+                        "-i", str(cover_wav), "-vn",
+                        "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                        "-ar", "44100", "-b:a", "320k", str(final_mp3)
+                    ], what="AI Cover export")
+                method = "colab_seedvc_musicgen" if new_instruments else "colab_seedvc"
+                return {"filepath": str(final_mp3), "method": method}
+        except Exception as e:
+            logger.warning("Colab /ai_cover unavailable (%s) - falling back to stem/preset mode", e)
+        return None
