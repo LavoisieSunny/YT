@@ -142,43 +142,83 @@ def ensure_voice_samples_in_background(static_dir: Path):
     threading.Thread(target=lambda: ensure_voice_samples_generated(static_dir), daemon=True).start()
 
 
-def ensure_voice_samples_generated(static_dir: Path):
+_EDGE_SAMPLE_VOICES = {
+    "american_pop": "en-US-JennyNeural",
+    "british_indie": "en-GB-RyanNeural",
+    "rb_soul": "en-US-AriaNeural",
+    "latin_acoustic": "en-US-AndrewMultilingualNeural",
+    "baritone_cinematic": "en-US-ChristopherNeural",
+    "desi_fusion": "en-IN-NeerjaNeural",
+    "lofi_chill": "en-US-AnaNeural",
+    "cathedral_choir": "en-US-JennyNeural",
+    "gospel_mass_choir": "en-US-AriaNeural",
+    "heavenly_angel_choir": "en-GB-SoniaNeural",
+}
+
+
+def ensure_voice_samples_generated(static_dir: Path, force: bool = False):
     """
-    Generates preview MP3 audio samples for each voice profile on Windows
-    using SAPI speech synthesis and FFmpeg acoustic filters.
-    Runs once and caches files into static/voice_samples/.
-    RAM usage: < 20 MB.
+    Generates natural preview MP3 audio samples for each voice profile.
+    Uses Edge-TTS neural voices when available (matching gender & accent),
+    falling back to Windows SAPI if offline.
     """
     samples_dir = static_dir / "voice_samples"
     samples_dir.mkdir(parents=True, exist_ok=True)
 
     for profile in PRESET_VOICE_PROFILES:
-        target_mp3 = samples_dir / f"{profile['id']}.mp3"
-        if target_mp3.exists() and target_mp3.stat().st_size > 1000:
+        pid = profile["id"]
+        target_mp3 = samples_dir / f"{pid}.mp3"
+        if not force and target_mp3.exists() and target_mp3.stat().st_size > 1000:
             continue
 
-        raw_wav = samples_dir / f"{profile['id']}_raw.wav"
+        raw_tts = samples_dir / f"{pid}_raw.mp3"
+        raw_wav = samples_dir / f"{pid}_raw.wav"
         try:
-            # Generate raw voice using Windows built-in SAPI
-            import win32com.client
-            speaker = win32com.client.Dispatch("SAPI.SpVoice")
-            stream = win32com.client.Dispatch("SAPI.SpFileStream")
-            stream.Open(str(raw_wav), 3) # 3 = SSFMCreateForWrite
-            speaker.AudioOutputStream = stream
-            speaker.Speak(profile["sample_phrase"])
-            stream.Close()
+            src_file = None
+            is_neural = False
+            try:
+                import asyncio
+                import edge_tts  # type: ignore
 
-            # Process with FFmpeg acoustic filter to give authentic accent/timbre
-            filter_spec = tempo_safe(profile.get("ffmpeg_filter", "volume=1.0"))
-            run_ffmpeg(["-i", str(raw_wav), "-af", filter_spec, "-b:a", "192k", str(target_mp3)], what="Voice sample")
+                voice_name = _EDGE_SAMPLE_VOICES.get(pid, "en-US-JennyNeural")
+
+                async def _synth():
+                    comm = edge_tts.Communicate(profile["sample_phrase"], voice_name)
+                    await comm.save(str(raw_tts))
+
+                asyncio.run(_synth())
+                if raw_tts.exists() and raw_tts.stat().st_size > 500:
+                    src_file = raw_tts
+                    is_neural = True
+            except Exception as e:
+                logger.warning(f"Edge-TTS sample fallback for {pid}: {e}")
+
+            if src_file is None:
+                import win32com.client
+                speaker = win32com.client.Dispatch("SAPI.SpVoice")
+                stream = win32com.client.Dispatch("SAPI.SpFileStream")
+                stream.Open(str(raw_wav), 3)
+                speaker.AudioOutputStream = stream
+                speaker.Speak(profile["sample_phrase"])
+                stream.Close()
+                src_file = raw_wav
+
+            if is_neural:
+                # Neural voice already has the right gender & accent: keep it natural without asetrate/atempo artifacts
+                af = "chorus=0.5:0.7:35:0.2:0.15:2,stereotools=slev=1.25,loudnorm=I=-16:TP=-1.5:LRA=11" if "choir" in pid else "equalizer=f=3200:t=q:w=1.2:g=1.5,loudnorm=I=-16:TP=-1.5:LRA=11"
+            else:
+                af = tempo_safe(profile.get("ffmpeg_filter", "volume=1.0")) + ",loudnorm=I=-16:TP=-1.5:LRA=11"
+
+            run_ffmpeg(["-i", str(src_file), "-af", af, "-ar", "44100", "-b:a", "192k", str(target_mp3)], what="Voice sample")
         except Exception as e:
-            logger.warning(f"Could not generate sample for {profile['id']}: {e}")
+            logger.warning(f"Could not generate sample for {pid}: {e}")
         finally:
-            if raw_wav.exists():
-                try:
-                    raw_wav.unlink(missing_ok=True)
-                except Exception:
-                    pass
+            for tmp in (raw_tts, raw_wav):
+                if tmp.exists():
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except Exception:
+                        pass
 
 class CloudAIMusicClient:
     """
