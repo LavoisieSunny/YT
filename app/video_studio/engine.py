@@ -450,7 +450,7 @@ def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en"
                        "Run: pip install edge-tts   (works on every OS, needs internet).")
 
 
-def build_synced_narration(lines: List[str], n_scenes: int, out_mp3: Path, gap: float = 0.35) -> Tuple[List[float], List[List[int]]]:
+def build_synced_narration(lines: List[str], n_scenes: int, out_mp3: Path, gap: float = 0.35, lang: str = "en") -> Tuple[List[float], List[List[int]]]:
     temp = get_temp_dir(BASE_DIR)
     stamp = int(time.time() * 1000)
     sil = temp / f"sil_{stamp}.wav"
@@ -460,7 +460,7 @@ def build_synced_narration(lines: List[str], n_scenes: int, out_mp3: Path, gap: 
     try:
         for i, line in enumerate(lines):
             mp3 = temp / f"line_{stamp}_{i}.mp3"
-            generate_kids_narrator_speech(line, mp3)
+            generate_kids_narrator_speech(line, mp3, lang=lang)
             wav = temp / f"line_{stamp}_{i}.wav"
             run_ffmpeg(["-i", str(mp3), "-ar", "44100", "-ac", "1", str(wav)], what="Normalise line")
             safe_unlink(mp3)

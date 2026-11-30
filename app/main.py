@@ -801,7 +801,7 @@ def api_kids_synced_video(req: CreateKidsSyncedVideoRequest):
         ensure_disk(out_video.parent, 2.0)
         mixed_mp3 = None
         try:
-            scene_durs, groups = build_synced_narration(lines, len(req.image_paths), narration_mp3)
+            scene_durs, groups = build_synced_narration(lines, len(req.image_paths), narration_mp3, lang=req.lang)
             audio_for_assemble = str(narration_mp3)
             if req.bg_music_path and os.path.exists(req.bg_music_path):
                 mixed_mp3 = temp_dir / f"synced_mix_{stamp}.mp3"

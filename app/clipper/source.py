@@ -20,7 +20,7 @@ from app.utils.ffmpeg_utils import ensure_disk, probe_duration, safe_unlink
 from app.clipper.transcript import source_key
 
 logger = logging.getLogger("clipper.source")
-_BASE = {"quiet": True, "no_warnings": True, "noplaylist": True}
+_BASE = {"quiet": True, "no_warnings": True, "noplaylist": True, "js_runtimes": {"node": {}}}
 PAD_BEFORE, PAD_AFTER = 1.0, 6.0
 
 
@@ -53,6 +53,7 @@ def download_full_video(url: str, cache_dir: Path, max_height: int = 1080) -> Pa
     jobs.message("Downloading the full video (needed for an exact cut)...")
     opts = {**_BASE, "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b",
             "outtmpl": str(cache_dir / f"src_{key}.%(ext)s"), "merge_output_format": "mp4", "overwrites": True,
+            "concurrent_fragment_downloads": 4,
             "progress_hooks": [_progress_hook("video")]}
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
@@ -94,11 +95,11 @@ def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optiona
                 v_cand = sorted(vf, key=lambda x: (x.get("height", 0), x.get("tbr", 0) or 0))[-1]
                 target_out = out_stem.with_suffix(".mp4")
                 if af:
-                    a_cand = sorted(af, key=lambda x: x.get("tbr", 0) or x.get("abr", 0) or 0)[-1]
+                    a_cand = sorted(af, key=lambda x: (not str(x.get("format_id", "")).endswith("-drc"), x.get("tbr", 0) or x.get("abr", 0) or 0))[-1]
                     cmd = [
                         "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
                         "-ss", str(s0), "-to", str(s1), "-i", a_cand["url"],
-                        "-c:v", "copy", "-c:a", "aac", "-shortest", str(target_out)
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(target_out)
                     ]
                 else:
                     cmd = [

@@ -9,3 +9,4 @@ build/
 *.wav
 __pycache__/
 yt_dlp_base.zip
+.env

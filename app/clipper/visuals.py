@@ -315,10 +315,24 @@ def plan_cards_llm(api_key: str, words: Sequence[Word], clip_dur: float, max_car
               "stat (title = the number only, caption = what it means).\nLimits: title <= 30 chars, item <= 34 chars, label <= 22 chars, caption <= 60 chars. No emoji.\n\n"
               + "\n".join(chunks) + '\n\nReply ONLY with JSON: {"cards":[{"id":0,"kind":"keypoints","title":"...","items":["..."]}]}')
     try:
-        r = requests.post(URL, timeout=40, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                          json={"model": MODEL, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]})
-        r.raise_for_status()
-        text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        if api_key.startswith("sk-ant"):
+            r = requests.post(URL, timeout=40, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                              json={"model": MODEL, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]})
+            r.raise_for_status()
+            text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        else:
+            from app.config import get_settings
+            gmodel = get_settings().get("gemini_model") or "gemini-2.5-flash"
+            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={api_key}"
+            r = requests.post(gurl, timeout=40, json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
+            })
+            r.raise_for_status()
+            cands_resp = r.json().get("candidates", [])
+            text = cands_resp[0].get("content", {}).get("parts", [{}])[0].get("text", "") if cands_resp else ""
+        if not text:
+            return None
         text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
         data = json.loads(text[text.index("{"): text.rindex("}") + 1])
         out = []

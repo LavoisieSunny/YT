@@ -809,8 +809,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const card = document.createElement('div');
       card.className = `storyboard-card ${currentAspectRatio === '16:9' ? 'ratio-16x9' : ''}`;
 
+      const imgSrc = (img.startsWith('http') || img.startsWith('/api/')) ? img : `/api/stream-file?path=${encodeURIComponent(img)}`;
       card.innerHTML = `
-        <img src="${img}" alt="scene ${idx+1}">
+        <img src="${imgSrc}" alt="scene ${idx+1}">
         <button class="btn-remove-scene" data-idx="${idx}" title="Remove scene">&times;</button>
       `;
 
@@ -1552,7 +1553,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const sourceBadge = cardElement.querySelector('.meta-source-badge');
 
     if (sourceBadge) {
-      if (metaData.source === 'claude') {
+      if (metaData.source && metaData.source.startsWith('gemini')) {
+        sourceBadge.textContent = '✨ GEMINI AI';
+        sourceBadge.style.color = '#38bdf8';
+      } else if (metaData.source === 'claude') {
         sourceBadge.textContent = '✨ CLAUDE AI';
         sourceBadge.style.color = '#38bdf8';
       } else {
@@ -2290,9 +2294,16 @@ document.addEventListener('DOMContentLoaded', () => {
       ));
 
       diagnosticsList.appendChild(renderDiagnosticsItem(
+        'Gemini AI Key',
+        Boolean(keys.gemini),
+        'Set in Settings > AI for titles, hooks, & reel cards.',
+        keys.gemini ? (latestHealthData.ai_model || 'Configured') : 'Not set'
+      ));
+
+      diagnosticsList.appendChild(renderDiagnosticsItem(
         'Anthropic Claude Key',
         Boolean(keys.anthropic),
-        'Set in Settings > AI for premium titles & captions.',
+        'Optional: set in Settings > AI for Claude titles & captions.',
         keys.anthropic ? 'Configured' : 'Offline Mode'
       ));
 

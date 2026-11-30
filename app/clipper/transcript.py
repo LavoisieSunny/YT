@@ -148,7 +148,7 @@ def fetch_youtube_captions(url: str, prefer_lang: Optional[str] = None) -> Optio
     try:
         import yt_dlp
         import requests
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True}) as ydl:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "js_runtimes": {"node": {}}}) as ydl:
             info = ydl.extract_info(url, download=False)
             tracks = _candidate_tracks(info or {}, prefer_lang)
             if not tracks:

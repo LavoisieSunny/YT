@@ -294,12 +294,27 @@ Reply ONLY with JSON (no markdown): {{"clips":[{{"id":0,"score":0-100,"hook_titl
 def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: int = 45) -> Optional[Dict[int, Dict]]:
     if not api_key or not cands:
         return None
+    prompt = _llm_prompt(cands, niche_hint)
     try:
-        r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
-                          "content-type": "application/json"},
-                          json={"model": MODEL, "max_tokens": 1800, "messages": [{"role": "user", "content": _llm_prompt(cands, niche_hint)}]})
-        r.raise_for_status()
-        text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        if api_key.startswith("sk-ant"):
+            r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
+                              "content-type": "application/json"},
+                              json={"model": MODEL, "max_tokens": 1800, "messages": [{"role": "user", "content": prompt}]})
+            r.raise_for_status()
+            text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        else:
+            from app.config import get_settings
+            gmodel = get_settings().get("gemini_model") or "gemini-2.5-flash"
+            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={api_key}"
+            r = requests.post(gurl, timeout=timeout, json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
+            })
+            r.raise_for_status()
+            cands_resp = r.json().get("candidates", [])
+            text = cands_resp[0].get("content", {}).get("parts", [{}])[0].get("text", "") if cands_resp else ""
+        if not text:
+            return None
         text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
         data = json.loads(text[text.index("{"): text.rindex("}") + 1])
         out: Dict[int, Dict] = {}
@@ -336,4 +351,5 @@ def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, tota
         results.append(c)
     results.sort(key=lambda x: x["rating"], reverse=True)
     final = pick_top([dict(r, raw=r["rating"]) for r in results], max_clips)
-    return {"clips": final, "engine": "claude" if llm else "offline", "note": ""}
+    eng = ("claude" if api_key.startswith("sk-ant") else "gemini") if llm else "offline"
+    return {"clips": final, "engine": eng, "note": ""}

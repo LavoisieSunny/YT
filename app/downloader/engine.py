@@ -16,6 +16,13 @@ from app.utils.ffmpeg_utils import heavy_job, ffmpeg_available
 logger = logging.getLogger("downloader")
 logger.setLevel(logging.INFO)
 
+_YDL_BASE = {
+    "quiet": True,
+    "no_warnings": True,
+    "noplaylist": True,
+    "js_runtimes": {"node": {}},
+}
+
 # Global in-memory job registry for tracking progress
 ACTIVE_JOBS: Dict[str, Dict[str, Any]] = {}
 
@@ -132,7 +139,7 @@ def probe_url(url: str) -> Dict[str, Any]:
 
         # First check if it's a video pin using yt-dlp
         try:
-            ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+            ydl_opts = {**_YDL_BASE, "skip_download": True}
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(resolved_url, download=False)
                 if info and info.get("formats") and any(f.get("vcodec") != "none" for f in info.get("formats", [])):
@@ -172,11 +179,9 @@ def probe_url(url: str) -> Dict[str, Any]:
 
     # 3. Standard Video & Audio Extraction (YouTube, Instagram, TikTok, etc.)
     ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
+        **_YDL_BASE,
         "skip_download": True,
         "extract_flat": False,
-        "noplaylist": True,      # FIX: a video link with &list= made yt-dlp resolve (probe) or DOWNLOAD (job) the whole playlist
     }
 
     try:
@@ -204,11 +209,11 @@ def probe_url(url: str) -> Dict[str, Any]:
         if platform == "youtube" and info.get("id"):
             thumbnail = f"https://i.ytimg.com/vi/{info.get('id')}/maxresdefault.jpg"
 
-        # Detect available resolutions
+        # Detect available resolutions (video streams only)
         resolutions = set()
         for f in info.get("formats", []):
             height = f.get("height")
-            if height:
+            if height and f.get("vcodec") != "none":
                 resolutions.add(height)
 
         formats: List[Dict[str, Any]] = []
@@ -339,14 +344,12 @@ def fetch_direct_audio_stream(url: str, output_dir: Optional[Path] = None) -> st
     url_hash = hashlib.md5(url.encode("utf-8")).hexdigest()[:10]
     out_template = str(out_dir / f"stream_{url_hash}.%(ext)s")
     
-    clean_audio_selector = "bestaudio[ext=m4a][format_id!*=-drc]/bestaudio[format_id!*=-drc]/bestaudio/best"
+    clean_audio_selector = "bestaudio[format_id!*=-drc]/bestaudio/best"
     
     ydl_opts = {
+        **_YDL_BASE,
         "format": clean_audio_selector,
         "outtmpl": out_template,
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
@@ -416,64 +419,56 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
         postprocessors = []
         postprocessor_args = {}
 
-        # Studio-grade audio selector:
-        # Excludes YouTube's squashed DRC (Dynamic Range Compression) streams ([format_id!*=-drc])
-        # and prioritizes native clean master audio (AAC/M4A or pristine non-DRC Opus).
-        clean_audio_selector = "bestaudio[ext=m4a][format_id!*=-drc]/bestaudio[format_id!*=-drc]/bestaudio/best"
+        # Studio-grade audio selectors:
+        # Excludes YouTube's squashed DRC (Dynamic Range Compression) streams ([format_id!*=-drc]).
+        # For transcodes (MP3/WAV/AAC), allow Opus/WebM too since YouTube's 160k Opus is higher fidelity than 128k M4A.
+        # For stream-copy M4A/original, prefer native M4A first.
+        best_audio_hq = "bestaudio[format_id!*=-drc]/bestaudio"
+        best_audio_m4a = "bestaudio[ext=m4a][format_id!*=-drc]/bestaudio[format_id!*=-drc]/bestaudio"
 
         if is_audio:
-            format_spec = clean_audio_selector
-            audio_codec = "mp3"
-            audio_quality = "320"
-
             if format_id == "audio_wav":
-                audio_codec = "wav"
-                audio_quality = "0"
+                format_spec = f"{best_audio_hq}/best"
+                postprocessors.append({
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "wav",
+                })
             elif format_id in ["audio_m4a", "audio_original"]:
-                audio_codec = "m4a"
-                audio_quality = "0"
-
-            postprocessors.append({
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": audio_codec,
-                "preferredquality": audio_quality,
-            })
+                format_spec = f"{best_audio_m4a}/best"
+                postprocessors.append({
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "m4a",
+                    "preferredquality": "256K",
+                })
+            else:
+                format_spec = f"{best_audio_hq}/best"
+                postprocessors.append({
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "320",
+                })
         else:
-            # Video format selection:
-            # 1. 4K Ultra HD Video with Uncompressed Lossless Audio (384k studio transparent AAC)
+            # Video format selection (every alternative has explicit video+audio so yt-dlp never falls back to audio-only):
+            # 1. 4K Ultra HD Video with High-Bitrate Studio Audio (384k AAC)
             if format_id == "video_4k_lossless":
-                format_spec = f"bestvideo[height<=2160]+{clean_audio_selector}/bestvideo+{clean_audio_selector}/best"
+                format_spec = f"bv*[height<=2160]+({best_audio_hq})/bv*+({best_audio_hq})/b[height<=2160]/b"
                 postprocessor_args = {
                     "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "384k"]
                 }
             # 2. Video with Present Original Audio (Bit-for-bit direct stream copy)
             elif format_id == "video_original_audio":
-                format_spec = f"bestvideo[ext=mp4]+{clean_audio_selector}/bestvideo+{clean_audio_selector}/best"
+                format_spec = f"bv*[ext=mp4]+({best_audio_m4a})/bv*+({best_audio_m4a})/bv*+ba/b"
                 postprocessor_args = {
                     "merger": ["-c:v", "copy", "-c:a", "copy"]
                 }
-            elif format_id == "video_2160":
-                format_spec = f"bestvideo[height<=2160]+{clean_audio_selector}/best[height<=2160]/best"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
-                }
-            elif format_id == "video_1440":
-                format_spec = f"bestvideo[height<=1440]+{clean_audio_selector}/best[height<=1440]/best"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
-                }
-            elif format_id == "video_1080":
-                format_spec = f"bestvideo[height<=1080]+{clean_audio_selector}/best[height<=1080]/best"
-                postprocessor_args = {
-                    "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
-                }
-            elif format_id == "video_720":
-                format_spec = f"bestvideo[height<=720]+{clean_audio_selector}/best[height<=720]/best"
+            elif format_id in ("video_2160", "video_1440", "video_1080", "video_720"):
+                max_h = format_id.split("_")[1]
+                format_spec = f"bv*[height<={max_h}]+({best_audio_hq})/b[height<={max_h}]/bv*+({best_audio_hq})/b"
                 postprocessor_args = {
                     "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
                 }
             else:
-                format_spec = f"bestvideo+{clean_audio_selector}/best"
+                format_spec = f"bv*+({best_audio_hq})/b"
                 postprocessor_args = {
                     "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "320k"]
                 }
@@ -505,16 +500,14 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
                 job["progress"] = 99.0
 
         ydl_opts = {
+            **_YDL_BASE,
             "format": format_spec,
             "outtmpl": out_template,
-            "noplaylist": True,
             "restrictfilenames": False,
             "windowsfilenames": True,
             "concurrent_fragment_downloads": 4,
             "http_chunk_size": 10485760,
             "progress_hooks": [ydl_progress_hook],
-            "quiet": True,
-            "no_warnings": True,
             "merge_output_format": "mp4" if not is_audio else None,
             "postprocessors": postprocessors,
             "postprocessor_args": postprocessor_args,

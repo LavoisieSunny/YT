@@ -74,7 +74,7 @@ def clean_clipper_temp(base_dir: Path) -> int:
 
 
 # ----------------------------------------------------------------------------- metadata
-_YDL_BASE = {"quiet": True, "no_warnings": True, "noplaylist": True}   # noplaylist: a watch?v=..&list=.. link must NOT pull 200 videos
+_YDL_BASE = {"quiet": True, "no_warnings": True, "noplaylist": True, "js_runtimes": {"node": {}}}   # noplaylist: a watch?v=..&list=.. link must NOT pull 200 videos
 
 
 def probe_video_metadata(video_source: str) -> Dict[str, Any]:

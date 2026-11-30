@@ -131,7 +131,7 @@
     if (a.thumbnail) head.append(h('img', { src: a.thumbnail, alt: '', referrerpolicy: 'no-referrer' }));
     head.append(h('div', { class: 'cp-vt' },
       h('h2', { text: a.video_title || 'Video' }),
-      h('p', { text: `${a.uploader || ''}  •  ${a.formatted_duration || ''}  •  ${a.word_count.toLocaleString()} words read  •  Transcript: ${srcLabel}  •  Ranking: ${a.engine === 'claude' ? 'Claude-assisted' : 'on-device'}` })));
+      h('p', { text: `${a.uploader || ''}  •  ${a.formatted_duration || ''}  •  ${a.word_count.toLocaleString()} words read  •  Transcript: ${srcLabel}  •  Ranking: ${a.engine === 'gemini' ? 'Gemini-assisted' : (a.engine === 'claude' ? 'Claude-assisted' : 'on-device')}` })));
     if (a.warning) head.append(h('div', { class: 'cp-banner', text: a.warning }));
     if (a.note) head.append(h('div', { class: 'cp-banner', text: a.note }));
 
