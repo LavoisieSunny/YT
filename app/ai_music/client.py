@@ -25,7 +25,7 @@ PRESET_VOICE_PROFILES = [
         "vibe": "Bright, studio crisp",
         "sample_phrase": "You are holy, worthy of all my praise.",
         "sample_url": "/static/voice_samples/american_pop.mp3",
-        "ffmpeg_filter": "asetrate=44100*1.12,aresample=44100,treble=g=3:f=4000,aecho=0.8:0.7:30:0.25,volume=1.2"
+        "ffmpeg_filter": "asetrate=44100*1.06,aresample=44100,equalizer=f=3500:t=q:w=1.2:g=2.5,treble=g=2.5:f=6000,highpass=f=90,volume=1.15"
     },
     {
         "id": "british_indie",
@@ -35,17 +35,17 @@ PRESET_VOICE_PROFILES = [
         "vibe": "Airy, raw emotional",
         "sample_phrase": "In the quiet stillness, my soul finds rest in Your love.",
         "sample_url": "/static/voice_samples/british_indie.mp3",
-        "ffmpeg_filter": "asetrate=44100*0.98,aresample=44100,treble=g=4:f=3000,aecho=0.8:0.75:50:0.35,volume=1.2"
+        "ffmpeg_filter": "asetrate=44100*0.97,aresample=44100,equalizer=f=2800:t=q:w=1.2:g=2.0,treble=g=2.5:f=5000,highpass=f=85,volume=1.15"
     },
     {
         "id": "rb_soul",
         "name": "R&B / Soul Vocalist",
         "gender": "Female",
         "accent": "Urban American",
-        "vibe": "Warm, smooth vibrato",
+        "vibe": "Warm, smooth presence",
         "sample_phrase": "Your grace and mercy carried me through the deepest storm.",
         "sample_url": "/static/voice_samples/rb_soul.mp3",
-        "ffmpeg_filter": "asetrate=44100*1.04,aresample=44100,bass=g=3:f=250,chorus=0.7:0.9:45:0.4:0.25:2,aecho=0.8:0.8:60:0.4,volume=1.2"
+        "ffmpeg_filter": "asetrate=44100*1.03,aresample=44100,bass=g=2.0:f=220,equalizer=f=3000:t=q:w=1.2:g=2.0,highpass=f=80,volume=1.15"
     },
     {
         "id": "latin_acoustic",
@@ -55,67 +55,67 @@ PRESET_VOICE_PROFILES = [
         "vibe": "Passionate, rich timbre",
         "sample_phrase": "Gloria a Dios en las alturas, holy is Your name.",
         "sample_url": "/static/voice_samples/latin_acoustic.mp3",
-        "ffmpeg_filter": "asetrate=44100*0.96,aresample=44100,bass=g=2:f=300,aecho=0.8:0.7:40:0.3,volume=1.2"
+        "ffmpeg_filter": "asetrate=44100*0.96,aresample=44100,bass=g=1.5:f=250,equalizer=f=3200:t=q:w=1.2:g=2.0,highpass=f=80,volume=1.15"
     },
     {
         "id": "baritone_cinematic",
         "name": "Deep Cinematic Baritone",
         "gender": "Male",
         "accent": "Neutral Mid-Atlantic",
-        "vibe": "Deep, resonant, trailer vocal",
+        "vibe": "Deep, resonant, clear vocal",
         "sample_phrase": "The Lord is my rock, my fortress, and my deliverer.",
         "sample_url": "/static/voice_samples/baritone_cinematic.mp3",
-        "ffmpeg_filter": "asetrate=44100*0.82,aresample=44100,bass=g=6:f=160,lowpass=f=3500,aecho=0.85:0.8:80:0.5,volume=1.3"
+        "ffmpeg_filter": "asetrate=44100*0.89,aresample=44100,bass=g=3.5:f=140,equalizer=f=2600:t=q:w=1.2:g=2.5,highpass=f=70,volume=1.2"
     },
     {
         "id": "desi_fusion",
         "name": "Desi / Indian Fusion",
         "gender": "Female",
         "accent": "Indian English",
-        "vibe": "Expressive, melodious runs",
+        "vibe": "Expressive, clear melodic tone",
         "sample_phrase": "You are my shepherd, my everlasting light.",
         "sample_url": "/static/voice_samples/desi_fusion.mp3",
-        "ffmpeg_filter": "asetrate=44100*1.08,aresample=44100,treble=g=3:f=3500,chorus=0.6:0.8:30:0.3:0.2:1,aecho=0.8:0.7:45:0.3,volume=1.2"
+        "ffmpeg_filter": "asetrate=44100*1.05,aresample=44100,equalizer=f=3400:t=q:w=1.2:g=2.5,treble=g=2.0:f=5500,highpass=f=90,volume=1.15"
     },
     {
         "id": "lofi_chill",
         "name": "Lo-Fi Dream Pop",
         "gender": "Female",
         "accent": "Soft American",
-        "vibe": "Whispery, nostalgic, tape-saturated",
+        "vibe": "Warm, intimate, tape-smooth",
         "sample_phrase": "Peace like a river, washing over my spirit.",
         "sample_url": "/static/voice_samples/lofi_chill.mp3",
-        "ffmpeg_filter": "asetrate=44100*1.02,aresample=44100,lowpass=f=2800,highpass=f=350,aecho=0.8:0.88:100:0.4,volume=1.3"
+        "ffmpeg_filter": "asetrate=44100*1.01,aresample=44100,lowpass=f=7500,highpass=f=120,equalizer=f=2400:t=q:w=1.2:g=1.5,volume=1.15"
     },
     {
         "id": "cathedral_choir",
         "name": "Cathedral Worship Choir (Mixed Group)",
         "gender": "Choir Ensemble",
         "accent": "Holy Congregation",
-        "vibe": "Full church congregation singing with wide stereo acoustics",
+        "vibe": "Wide stereo church congregation with crisp clarity",
         "sample_phrase": "Holy, Holy, Holy is the Lord God Almighty.",
         "sample_url": "/static/voice_samples/cathedral_choir.mp3",
-        "ffmpeg_filter": "chorus=0.7:0.9:55:0.4:0.25:2,aecho=0.8:0.85:90:0.6,stereotools=slev=1.6,volume=1.3"
+        "ffmpeg_filter": "highpass=f=100,equalizer=f=3200:t=q:w=1.2:g=2.0,chorus=0.5:0.7:35:0.25:0.15:2,stereotools=slev=1.35,volume=1.15"
     },
     {
         "id": "gospel_mass_choir",
         "name": "Gospel Mass Choir (Dynamic Praise)",
         "gender": "Choir Ensemble",
         "accent": "Soulful Praise",
-        "vibe": "Soulful, energetic multi-voice choir with handclaps & vocal power",
+        "vibe": "Energetic multi-voice choir with punchy clarity",
         "sample_phrase": "Hallelujah, salvation and glory, honor and power unto our God!",
         "sample_url": "/static/voice_samples/gospel_mass_choir.mp3",
-        "ffmpeg_filter": "chorus=0.8:0.95:40:0.5:0.3:3,bass=g=4:f=200,treble=g=3:f=3500,aecho=0.8:0.7:50:0.4,stereotools=slev=1.5,volume=1.35"
+        "ffmpeg_filter": "highpass=f=90,bass=g=2.5:f=180,equalizer=f=3400:t=q:w=1.2:g=2.5,chorus=0.55:0.75:30:0.25:0.18:2,stereotools=slev=1.3,volume=1.2"
     },
     {
         "id": "heavenly_angel_choir",
         "name": "Heavenly Angelic Choir (High Harmonies)",
         "gender": "Choir Ensemble",
         "accent": "Sacred Shimmer",
-        "vibe": "Ethereal high-register angelic harmonies and holy atmosphere",
+        "vibe": "Bright high-register angelic shimmer",
         "sample_phrase": "Glory to the King of Kings, forever and ever, Amen.",
         "sample_url": "/static/voice_samples/heavenly_angel_choir.mp3",
-        "ffmpeg_filter": "asetrate=44100*1.16,aresample=44100,chorus=0.7:0.9:60:0.4:0.3:2,aecho=0.85:0.85:120:0.65,treble=g=5:f=5000,stereotools=slev=1.7,volume=1.3"
+        "ffmpeg_filter": "asetrate=44100*1.10,aresample=44100,highpass=f=110,equalizer=f=4000:t=q:w=1.2:g=3.0,chorus=0.5:0.7:35:0.2:0.15:2,stereotools=slev=1.35,volume=1.15"
     }
 ]
 
@@ -268,11 +268,11 @@ class CloudAIMusicClient:
         vf = self._vocal_filter(profile_id, pitch_shift)
         with heavy_job():
             if not instrumental_path:                       # no stems: effect on the full mix, nothing else
-                run_ffmpeg(["-i", vocals_path, "-vn", "-af", f"{vf},alimiter=limit=0.95", "-b:a", "320k", str(final)],
+                run_ffmpeg(["-i", vocals_path, "-vn", "-af", f"{vf},loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-b:a", "320k", str(final)],
                            what="Voice preset")
             else:
-                fc = (f"[0:a]{vf}[v];[1:a]volume=0.9[i];"
-                      "[v][i]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[out]")
+                fc = (f"[0:a]{vf}[v];[1:a]volume=0.95[i];"
+                      "[v][i]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[out]")
                 run_ffmpeg(["-i", vocals_path, "-i", instrumental_path, "-filter_complex", fc,
-                            "-map", "[out]", "-b:a", "320k", str(final)], what="Voice preset remix")
+                            "-map", "[out]", "-ar", "44100", "-b:a", "320k", str(final)], what="Voice preset remix")
         return str(final)

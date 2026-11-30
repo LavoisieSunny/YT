@@ -289,6 +289,15 @@
           </div>
 
           <div class="form-group">
+            <label>Match Trending YouTube Song Style (Uses YouTube API + AI)</label>
+            <div class="audio-source-picker">
+              <input type="text" id="worshipTrendQueryInput" placeholder="e.g. hindi worship song, english praise, acoustic prayer...">
+              <button class="btn-secondary" id="btnMatchWorshipTrend">🔥 Match YT Trend</button>
+            </div>
+            <div id="worshipTrendStatus" style="display: none; margin-top: 6px; font-size: 11px; color: #38bdf8; background: rgba(56,189,248,0.08); padding: 6px 10px; border-radius: 6px;"></div>
+          </div>
+
+          <div class="form-group">
             <label>Worship Acoustic Style Preset</label>
             <div class="preset-card-grid" id="worshipPresetsGrid">
               <!-- Dynamically populated -->
@@ -324,6 +333,39 @@
             </div>
             <div class="result-actions" style="margin-top: 10px;">
               <button class="btn-secondary" id="btnOpenMasterFile">Open Master in Explorer</button>
+            </div>
+
+            <!-- Free Video + Description Generator using this Mastered Song -->
+            <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle);">
+              <label style="font-size: 12px; font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 6px;">
+                🎬 Create Free Video with This Audio
+              </label>
+              <textarea id="masterVideoDescInput" rows="2" placeholder="Describe the video scene (e.g. Jesus walking on calm golden water at sunrise, peaceful worship sky)..." style="width: 100%; margin-bottom: 8px;"></textarea>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <select id="masterVideoRatioSelect" class="studio-select" style="padding: 6px 10px; font-size: 12px;">
+                  <option value="9:16">9:16 Shorts / Reels</option>
+                  <option value="16:9">16:9 YouTube Widescreen</option>
+                </select>
+                <button class="btn-primary" id="btnMasterCreateVideo" style="flex: 1; padding: 8px 12px; font-size: 12px;">
+                  ✨ Generate Free Video + Audio
+                </button>
+              </div>
+              <div id="masterVideoResultBox" style="display: none; margin-top: 12px;">
+                <video id="masterVideoPlayer" controls style="width: 100%; max-height: 280px; border-radius: 8px; background: #000;"></video>
+                <div style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center;">
+                  <span id="masterVideoFilename" style="font-size: 11px; color: var(--text-secondary);">video.mp4</span>
+                  <button class="btn-secondary" id="btnOpenMasterVideoFile" style="padding: 5px 10px; font-size: 11px;">Open Video</button>
+                </div>
+                <div class="metadata-card" id="masterVideoMetadataCard" style="display: none; margin-top: 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <h4 style="font-size: 12px; font-weight: 700;">🏷️ Titles, Description & Hashtags</h4>
+                    <span class="meta-source-badge" style="font-size: 10px;">⚡ READY</span>
+                  </div>
+                  <div class="meta-titles-container" style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px;"></div>
+                  <textarea class="meta-desc-box" rows="2" readonly style="width: 100%; font-size: 11px; margin-bottom: 6px;"></textarea>
+                  <textarea class="meta-tags-box" rows="2" readonly style="width: 100%; font-size: 11px;"></textarea>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -361,6 +403,19 @@
           <button class="btn-secondary btn-generate" id="btnGenerateAICover">
             <span>Apply Voice & Accent Transformation</span>
           </button>
+
+          <div class="ai-result-card" id="aiTransformResultCard" style="display: none; margin-top: 14px;">
+            <div class="result-header">
+              <span class="badge-success">Transformed Audio Ready</span>
+              <span id="aiTransformMethodBadge" style="font-size: 11px; color: var(--text-secondary);">320k MP3</span>
+            </div>
+            <div style="margin-top: 10px;">
+              <audio id="aiTransformAudioPlayer" controls style="width: 100%; border-radius: 6px;"></audio>
+            </div>
+            <div class="result-actions" style="margin-top: 8px;">
+              <button class="btn-secondary" id="btnOpenAITransformFile">Open in Explorer</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>

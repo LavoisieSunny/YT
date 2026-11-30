@@ -120,19 +120,23 @@ def master_audio(
 
             pre = [
                 "aresample=44100",
-                f"bass=g={preset['eq_bass']}:f=100",
-                f"treble=g={preset['eq_treble']}:f=4500",
-                "stereotools=mlev=1.0:slev=1.25",            # 1.35 hurt mono compatibility
+                f"bass=g={preset['eq_bass']}:f=85",
+                "equalizer=f=3200:t=q:w=1.2:g=1.5",          # vocal clarity & presence
+                f"treble=g={preset['eq_treble']}:f=5500",
+                "stereotools=mlev=1.0:slev=1.15",            # clean stereo width without phase smear
             ]
-            if add_choir:
-                pre.append("chorus=0.7:0.9:45:0.4:0.25:2")    # ensemble thickening, NOT harmonies
 
-            # Dry/wet: afir returns the wet signal only (dry=0 returns silence in ffmpeg 6.x),
-            # so we mix it ourselves.  gtype=4 (rms) makes wet level independent of the IR length.
+            # Dry/wet: keep low-end beats/bass 100% dry & punchy by high-passing the wet reverb return (280 Hz).
+            # When add_choir is enabled, apply subtle ensemble thickening ONLY to the high-passed wet vocal/mid layer
+            # so kick drums and basslines never get smeared or blurry.
+            wet_chain = "[w]highpass=f=280,lowpass=f=7500"
+            if add_choir:
+                wet_chain += ",chorus=0.5:0.7:35:0.25:0.18:2"
+            wet_chain += f"[w_clean];[w_clean][1:a]afir=gtype=4[wet0];[wet0]volume={preset['wet_db']}dB[wet]"
+
             fc = (
                 f"[0:a]{','.join(pre)},apad=pad_dur={preset['rt60']},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit[dry][w];"
-                f"[w][1:a]afir=gtype=4[wet0];"
-                f"[wet0]volume={preset['wet_db']}dB[wet];"
+                f"{wet_chain};"
                 f"[dry][wet]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.95:level=disabled[mix]"
             )
             run_ffmpeg([

@@ -541,6 +541,131 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Match Trending YouTube Worship Style
+  const worshipTrendQueryInput = document.getElementById('worshipTrendQueryInput');
+  const btnMatchWorshipTrend = document.getElementById('btnMatchWorshipTrend');
+  const worshipTrendStatus = document.getElementById('worshipTrendStatus');
+  const masterVideoDescInput = document.getElementById('masterVideoDescInput');
+  const masterVideoRatioSelect = document.getElementById('masterVideoRatioSelect');
+  const btnMasterCreateVideo = document.getElementById('btnMasterCreateVideo');
+  const masterVideoResultBox = document.getElementById('masterVideoResultBox');
+  const masterVideoPlayer = document.getElementById('masterVideoPlayer');
+  const masterVideoFilename = document.getElementById('masterVideoFilename');
+  const btnOpenMasterVideoFile = document.getElementById('btnOpenMasterVideoFile');
+  let activeMasterVideoPath = null;
+
+  if (btnMatchWorshipTrend) {
+    btnMatchWorshipTrend.addEventListener('click', async () => {
+      const q = (worshipTrendQueryInput && worshipTrendQueryInput.value.trim()) || 'worship song';
+      btnMatchWorshipTrend.disabled = true;
+      btnMatchWorshipTrend.textContent = 'Scanning YT...';
+      if (worshipTrendStatus) worshipTrendStatus.style.display = 'none';
+      try {
+        const resp = await fetch('/api/audio/match-trending-style', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q, region: 'IN' })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || 'Trend match failed');
+
+        selectedWorshipPresetId = data.preset_id;
+        document.querySelectorAll('#worshipPresetsGrid .preset-card').forEach(c => {
+          c.classList.toggle('selected', c.dataset.id === data.preset_id);
+        });
+        if (chkAddChoir) chkAddChoir.checked = Boolean(data.add_choir);
+        if (masterVideoDescInput && data.suggested_video_prompt) {
+          masterVideoDescInput.value = data.suggested_video_prompt;
+        }
+        if (worshipTrendStatus) {
+          const topStr = (data.top_tracks || []).map(t => t.title).slice(0, 2).join(' | ');
+          worshipTrendStatus.textContent = `✓ Matched "${data.preset_id}": ${data.summary}${topStr ? ' — Top: ' + topStr : ''}`;
+          worshipTrendStatus.style.display = 'block';
+        }
+      } catch (e) {
+        alert('Trend match error: ' + e.message);
+      } finally {
+        btnMatchWorshipTrend.disabled = false;
+        btnMatchWorshipTrend.textContent = '🔥 Match YT Trend';
+      }
+    });
+  }
+
+  if (btnMasterCreateVideo) {
+    btnMasterCreateVideo.addEventListener('click', async () => {
+      if (!activeMasteredPath) {
+        alert('Please master an audio track first!');
+        return;
+      }
+      const desc = (masterVideoDescInput && masterVideoDescInput.value.trim()) || 'Peaceful golden hour worship sky over calm water, sacred light rays';
+      const ratio = masterVideoRatioSelect ? masterVideoRatioSelect.value : '9:16';
+
+      btnMasterCreateVideo.disabled = true;
+      btnMasterCreateVideo.textContent = '1/2 Generating Free AI Scene...';
+      if (masterVideoResultBox) masterVideoResultBox.style.display = 'none';
+
+      try {
+        const sceneResp = await fetch('/api/video/generate-scene', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: desc, aspect_ratio: ratio })
+        });
+        const sceneData = await sceneResp.json();
+        if (!sceneResp.ok) throw new Error(sceneData.detail || 'Scene generation failed');
+
+        btnMasterCreateVideo.textContent = '2/2 Rendering Free Video + Audio...';
+        const vidResp = await fetch('/api/video/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image_paths: [sceneData.image_path],
+            audio_path: activeMasteredPath,
+            aspect_ratio: ratio,
+            channel: currentChannel()
+          })
+        });
+        const vidData = await vidResp.json();
+        if (!vidResp.ok) throw new Error(vidData.detail || 'Video render failed');
+
+        activeMasterVideoPath = vidData.filepath;
+        if (masterVideoFilename) masterVideoFilename.textContent = vidData.filename;
+        if (masterVideoPlayer && vidData.stream_url) {
+          masterVideoPlayer.src = vidData.stream_url;
+          masterVideoPlayer.load();
+        }
+        if (masterVideoResultBox) masterVideoResultBox.style.display = 'block';
+
+        // Generate YouTube/IG Titles, Description & Hashtags
+        fetch('/api/metadata/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: desc, transcript: '', niche: 'worship', is_short: ratio === '9:16' })
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then(m => {
+            if (m) fillMetadataCard(document.getElementById('masterVideoMetadataCard'), m);
+          })
+          .catch(() => {});
+      } catch (e) {
+        alert('Free video error: ' + e.message);
+      } finally {
+        btnMasterCreateVideo.disabled = false;
+        btnMasterCreateVideo.textContent = '✨ Generate Free Video + Audio';
+      }
+    });
+  }
+
+  if (btnOpenMasterVideoFile) {
+    btnOpenMasterVideoFile.addEventListener('click', async () => {
+      if (!activeMasterVideoPath) return;
+      await fetch('/api/open-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filepath: activeMasterVideoPath })
+      });
+    });
+  }
+
   // AI Voice Transfer & Audio Previews
   const voiceProfileGrid = document.getElementById('voiceProfileGrid');
   const pitchSlider = document.getElementById('pitchSlider');
@@ -663,6 +788,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  const aiTransformResultCard = document.getElementById('aiTransformResultCard');
+  const aiTransformAudioPlayer = document.getElementById('aiTransformAudioPlayer');
+  const aiTransformMethodBadge = document.getElementById('aiTransformMethodBadge');
+  const btnOpenAITransformFile = document.getElementById('btnOpenAITransformFile');
+  let activeAITransformPath = null;
+
+  if (btnOpenAITransformFile) {
+    btnOpenAITransformFile.addEventListener('click', async () => {
+      if (!activeAITransformPath) return;
+      await fetch('/api/open-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filepath: activeAITransformPath })
+      });
+    });
+  }
+
   btnGenerateAICover.addEventListener('click', async () => {
     const audioPath = masterAudioPathInput.value.trim();
     if (!audioPath) {
@@ -671,7 +813,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     btnGenerateAICover.disabled = true;
-    btnGenerateAICover.innerHTML = `<span>Applying AI Vocal Accent Transfer...</span>`;
+    btnGenerateAICover.innerHTML = `<span>Separating Stems & Applying Clear Vocal Style...</span>`;
+    if (aiTransformResultCard) aiTransformResultCard.style.display = 'none';
 
     try {
       const resp = await fetch('/api/ai/transform', {
@@ -688,7 +831,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await resp.json();
       if (!resp.ok) throw new Error(res.detail || "Transformation failed");
 
-      alert("Vocal transformation complete! Check Library & Storage.");
+      activeAITransformPath = res.filepath;
+      if (aiTransformMethodBadge) {
+        aiTransformMethodBadge.textContent = `${res.filename} (${res.stem_method || '320k MP3'})`;
+      }
+      if (aiTransformAudioPlayer && res.stream_url) {
+        aiTransformAudioPlayer.src = res.stream_url;
+        aiTransformAudioPlayer.load();
+      }
+      if (aiTransformResultCard) aiTransformResultCard.style.display = 'block';
     } catch (e) {
       alert("Notice: " + e.message);
     } finally {

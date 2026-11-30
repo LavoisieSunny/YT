@@ -113,6 +113,11 @@ class MasterWorshipRequest(BaseModel):
     channel: str = ""
 
 
+class MatchTrendingStyleRequest(BaseModel):
+    query: str = "worship song"
+    region: str = "IN"
+
+
 class GenerateSceneRequest(BaseModel):
     prompt: str
     aspect_ratio: str = "9:16"
@@ -534,6 +539,78 @@ def api_stream_file(path: str):
 @app.get("/api/audio/worship-presets")
 def api_worship_presets():
     return get_worship_presets()
+
+
+@app.post("/api/audio/match-trending-style")
+def api_match_trending_style(req: MatchTrendingStyleRequest):
+    s = get_settings()
+    yt_key = (s.get("youtube_api_key") or "").strip()
+    if not yt_key:
+        raise HTTPException(status_code=400, detail="Add your YouTube API key in Trend Radar / .env first.")
+    q = (req.query or "worship song").strip()
+    try:
+        items = search_radar(yt_key, q, req.region, hours=168, shorts_only=False, max_results=10, cache_dir=CACHE_DIR)
+    except Exception as e:
+        _fail(e)
+
+    top_tracks = [{"title": it.get("title", ""), "channel": it.get("channel", ""), "vph": it.get("vph", 0)} for it in items[:3]]
+    titles_blob = "\n".join(f"- {it.get('title', '')} ({it.get('vph', 0)} views/hr)" for it in items[:6])
+
+    # Default offline heuristic
+    low = titles_blob.lower()
+    if any(k in low for k in ("acoustic", "unplugged", "piano", "guitar", "prayer", "calm", "peaceful")):
+        preset_id, add_choir = "acoustic_devotional", False
+        summary = "Trending tracks lean toward intimate acoustic prayer (warm 1.2s room, clear vocals)."
+        vid_prompt = "Warm candlelit wooden chapel, soft golden rays, acoustic worship atmosphere"
+    elif any(k in low for k in ("gospel", "choir", "praise", "hallelujah", "dance", "jubilee")):
+        preset_id, add_choir = "gospel_soul", True
+        summary = "Trending tracks lean toward energetic gospel praise & choir harmonies (punchy mids, 2s hall)."
+        vid_prompt = "Joyful sunlit cathedral with golden light beams, uplifting worship celebration"
+    elif any(k in low for k in ("cinematic", "epic", "hans", "instrument", "orchestra", "glory", "lion")):
+        preset_id, add_choir = "cinematic_hans_zimmer", True
+        summary = "Trending tracks favor deep cinematic holy edits (rich low-end, 5s wide atmosphere)."
+        vid_prompt = "Majestic mountain sunrise above clouds with golden heavenly light rays, epic biblical landscape"
+    else:
+        preset_id, add_choir = "cathedral_worship", True
+        summary = "Trending tracks favor modern Cathedral Worship (Bethel/Elevation style, 4.5s tail & vocal air)."
+        vid_prompt = "Peaceful golden hour cross silhouette over calm glowing water, sacred worship sky"
+
+    gem_key = (s.get("gemini_api_key") or "").strip()
+    if gem_key and items:
+        try:
+            import requests as _req
+            gmodel = s.get("gemini_model") or "gemini-2.5-flash"
+            prompt = (
+                f"You are a worship music producer. Based on these trending YouTube songs for '{q}':\n{titles_blob}\n\n"
+                "Pick the best matching mastering preset from ONLY: cathedral_worship, cinematic_hans_zimmer, acoustic_devotional, gospel_soul.\n"
+                'Reply ONLY with JSON: {"preset_id":"...","add_choir":true,"summary":"max 140 chars explaining the trending sound/beat","video_prompt":"short scenic worship visual description max 120 chars"}'
+            )
+            r = _req.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={gem_key}",
+                timeout=15,
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}},
+            )
+            if r.ok:
+                txt = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                parsed = json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
+                if parsed.get("preset_id") in ("cathedral_worship", "cinematic_hans_zimmer", "acoustic_devotional", "gospel_soul"):
+                    preset_id = parsed["preset_id"]
+                if isinstance(parsed.get("add_choir"), bool):
+                    add_choir = parsed["add_choir"]
+                if parsed.get("summary"):
+                    summary = str(parsed["summary"])[:180]
+                if parsed.get("video_prompt"):
+                    vid_prompt = str(parsed["video_prompt"])[:160]
+        except Exception:
+            pass
+
+    return {
+        "preset_id": preset_id,
+        "add_choir": add_choir,
+        "summary": summary,
+        "suggested_video_prompt": vid_prompt,
+        "top_tracks": top_tracks,
+    }
 
 
 @app.post("/api/audio/master-worship")
