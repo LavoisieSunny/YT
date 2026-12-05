@@ -115,28 +115,93 @@ def _download_image(url: str, output_path: Path, attempts: int = 3) -> str:
             _t.sleep(2 * (i + 1))
     raise RuntimeError(f"Could not generate scene image after {attempts} tries: {last}")
 
+def _wikimedia_scene_image(prompt: str, output_path: Path) -> Optional[str]:
+    """Free, no-key real photography fallback via Wikimedia Commons."""
+    try:
+        words = [w for w in re.sub(r"[^a-zA-Z0-9\s]", " ", prompt).split() if len(w) > 3][:4]
+        query = " ".join(words) or "golden sunrise nature"
+        r = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query", "generator": "search", "gsrnamespace": "6",
+                "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": "6",
+                "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": "1280", "format": "json",
+            },
+            headers={"User-Agent": "ReelCraftStudio/1.2 (local creator app)"},
+            timeout=10,
+        )
+        if not r.ok:
+            return None
+        pages = list((r.json().get("query") or {}).get("pages", {}).values())
+        random.shuffle(pages)
+        for pg in pages:
+            ii = (pg.get("imageinfo") or [{}])[0]
+            mime = (ii.get("mime") or "").lower()
+            img_url = ii.get("thumburl") or ii.get("url")
+            if img_url and ("jpeg" in mime or "png" in mime or "webp" in mime):
+                try:
+                    return _download_image(img_url, output_path, attempts=1)
+                except Exception:
+                    continue
+    except Exception as e:
+        logger.warning("Wikimedia fallback failed: %s", e)
+    return None
+
+
+def _pillow_cinematic_backdrop(aspect_ratio: str, output_path: Path, seed: int = 0) -> str:
+    """Offline-safe cinematic gradient + radial glow backdrop so video generation never crashes."""
+    from PIL import Image, ImageDraw
+    w, h = (768, 1344) if aspect_ratio == "9:16" else (1344, 768)
+    palettes = [
+        ((15, 23, 42), (88, 28, 135), (245, 158, 11)),   # midnight -> purple -> gold glow
+        ((12, 24, 38), (15, 76, 117), (251, 191, 36)),   # deep ocean -> teal -> sunrise
+        ((24, 18, 30), (120, 53, 15), (253, 224, 71)),   # warm amber -> golden hour
+        ((10, 25, 20), (20, 83, 45), (167, 243, 208)),   # peaceful forest -> soft mint
+    ]
+    c1, c2, glow = palettes[seed % len(palettes)]
+    img = Image.new("RGB", (w, h), c1)
+    draw = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        col = tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
+        draw.line([(0, y), (w, y)], fill=col)
+    # Soft radial horizon glow
+    cx, cy = w // 2, int(h * 0.42)
+    for r in range(min(w, h) // 2, 10, -12):
+        alpha = 0.04
+        col = tuple(int(c2[i] * (1 - alpha) + glow[i] * alpha) for i in range(3))
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(str(output_path), "JPEG", quality=92)
+    return str(output_path)
+
+
+def _pollinations_with_fallback(encoded_prompt: str, aspect_ratio: str, output_path: Path, seed: int, raw_prompt: str = "") -> str:
+    """Tries Pollinations free 512x512 tier, then Wikimedia Commons real photos, then Pillow cinematic backdrop."""
+    for model in ("flux", "turbo"):
+        try:
+            url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=512&height=512&model={model}&nologo=true&seed={seed}"
+            return _download_image(url, output_path, attempts=1)
+        except Exception as e:
+            logger.warning("Pollinations %s failed (%s)", model, e)
+            seed += 1
+    if raw_prompt:
+        wm = _wikimedia_scene_image(raw_prompt, output_path)
+        if wm:
+            return wm
+    return _pillow_cinematic_backdrop(aspect_ratio, output_path, seed)
+
+
 def generate_ai_scene_image(prompt: str, aspect_ratio: str, output_path: Path) -> str:
     """
-    Generates a high-detail cinematic scene via Cloud FLUX.1 (with Turbo fallback).
+    Generates a high-detail cinematic scene via Cloud FLUX.1 (with Wikimedia & offline backdrop fallbacks).
     Zero local RAM usage: streaming download directly to disk.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    
     cinematic_prompt = f"{prompt}, cinematic composition, dramatic lighting, 8k resolution, highly detailed, photorealistic"
     encoded = urllib.parse.quote(cinematic_prompt)
-
-    if aspect_ratio == "9:16":
-        width, height = 768, 1344
-    else: # 16:9
-        width, height = 1344, 768
-
     seed = random.randint(1000, 999999)
-    try:
-        url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={seed}"
-        return _download_image(url, output_path, attempts=2)
-    except Exception:
-        url_turbo = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=turbo&nologo=true&seed={seed + 1}"
-        return _download_image(url_turbo, output_path, attempts=2)
+    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, seed, raw_prompt=prompt)
 
 # ============================================================================
 # SHARED RENDER PIPELINE (worship + kids)
@@ -371,14 +436,8 @@ def generate_kids_scene_image(prompt: str, style_id: str, aspect_ratio: str, out
         kids_prompt = f"{style['prompt_prefix']}, {checked_prompt}, high detail, child friendly, beautiful composition, masterpiece"
     encoded = urllib.parse.quote(kids_prompt)
 
-    if aspect_ratio == "9:16":
-        width, height = 768, 1344
-    else: # 16:9
-        width, height = 1344, 768
-
     img_seed = seed if seed is not None else random.randint(1000, 999999)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={img_seed}"
-    return _download_image(url, output_path)
+    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, img_seed, raw_prompt=prompt)
 
 
 VOICES = {"en": "en-US-AnaNeural", "hi": "hi-IN-SwaraNeural"}
