@@ -137,6 +137,17 @@ class CreateVideoRequest(BaseModel):
     channel: str = ""
 
 
+class PromptToVideoRequest(BaseModel):
+    prompt: str
+    aspect_ratio: str = "9:16"
+    scene_count: int = 4
+    voice_lang: str = "en"
+    burn_subtitles: bool = True
+    audio_path: Optional[str] = None
+    background: bool = False
+    channel: str = ""
+
+
 class WorshipLyricVideoRequest(BaseModel):
     image_paths: List[str]
     audio_path: str
@@ -708,6 +719,104 @@ def api_create_video(req: CreateVideoRequest):
             _fail(e)
 
     return {"job_id": jobs.submit(work, "Worship video assemble")} if req.background else work()
+
+
+@app.post("/api/video/prompt-to-video")
+def api_prompt_to_video(req: PromptToVideoRequest):
+    user_prompt = (req.prompt or "").strip()
+    if not user_prompt:
+        raise HTTPException(status_code=400, detail="Please enter a prompt describing the video you want.")
+    n_scenes = max(2, min(6, int(req.scene_count or 4)))
+    ratio = "9:16" if req.aspect_ratio == "9:16" else "16:9"
+    s = get_settings()
+    gem_key = (s.get("gemini_api_key") or "").strip()
+
+    # 1. Plan scene prompts + narration lines (Gemini AI with offline fallback)
+    scene_prompts = [f"{user_prompt}, scene {i+1} wide cinematic shot" for i in range(n_scenes)]
+    narration_lines = [user_prompt]
+    if gem_key:
+        try:
+            import requests as _req
+            gmodel = s.get("gemini_model") or "gemini-2.5-flash"
+            lang_name = "Hindi (Devanagari or simple Hinglish)" if req.voice_lang == "hi" else "English"
+            plan_prompt = (
+                f"Create a {n_scenes}-scene short video storyboard for this user request:\n\"{user_prompt}\"\n\n"
+                f"Write {n_scenes} distinct visual image prompts (in English, vivid & specific to the user's request) "
+                f"and {n_scenes} short spoken narration lines (in {lang_name}, 8-14 words each, natural and engaging).\n"
+                'Reply ONLY with JSON: {"scenes":["..."],"narration":["..."]}'
+            )
+            r = _req.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={gem_key}",
+                timeout=20,
+                json={"contents": [{"parts": [{"text": plan_prompt}]}],
+                      "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}},
+            )
+            if r.ok:
+                txt = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                parsed = json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
+                sc = [str(x).strip() for x in parsed.get("scenes", []) if str(x).strip()]
+                nl = [str(x).strip() for x in parsed.get("narration", []) if str(x).strip()]
+                if len(sc) >= n_scenes:
+                    scene_prompts = sc[:n_scenes]
+                if nl:
+                    narration_lines = nl[:n_scenes]
+        except Exception:
+            pass
+
+    if len(narration_lines) < n_scenes and len(narration_lines) == 1:
+        parts = [p.strip() for p in re.split(r"[.!?\n]+", user_prompt) if p.strip()]
+        narration_lines = parts[:n_scenes] if len(parts) >= 2 else [user_prompt]
+
+    out_dir = get_download_dir(req.channel) / "AI_Videos"
+    slug = "Shorts_9x16" if ratio == "9:16" else "Widescreen_16x9"
+    out_video = out_dir / f"AIVideo_{slug}_{int(time.time())}.mp4"
+
+    def work():
+        ensure_disk(out_dir, 2.0)
+        temp_dir = get_temp_dir(BASE_DIR)
+        stamp = int(time.time() * 1000)
+        img_paths: List[str] = []
+        narration_mp3 = temp_dir / f"pv_narr_{stamp}.mp3"
+        try:
+            for i, sp in enumerate(scene_prompts):
+                jobs.message(f"Generating AI scene {i + 1}/{len(scene_prompts)}...")
+                img_file = temp_dir / f"pv_scene_{stamp}_{i}.jpg"
+                generate_ai_scene_image(sp, ratio, img_file)
+                img_paths.append(str(img_file))
+
+            if req.audio_path and req.audio_path.strip():
+                audio_src = _resolve_audio(req.audio_path.strip(), "audio")
+                final = Path(assemble_music_video(
+                    img_paths, audio_src, out_video, ratio,
+                    max_duration=float(n_scenes * 6),
+                    overlays=narration_lines if req.burn_subtitles else None,
+                ))
+            else:
+                jobs.message("Generating AI voiceover & syncing scenes...")
+                scene_durs, groups = build_synced_narration(narration_lines, len(img_paths), narration_mp3, lang=req.voice_lang)
+                final = Path(assemble_kids_rhyme_video(
+                    img_paths, str(narration_mp3), out_video, "\n".join(narration_lines), ratio,
+                    motion_type="zoom_in", subtitle_style="storybook_white",
+                    burn_subtitles=req.burn_subtitles, durations=scene_durs, groups=groups,
+                ))
+
+            _history("video", final.name, "AI Prompt Video Studio",
+                     "https://images.unsplash.com/photo-1544816155-12df9643f363?w=600",
+                     f"mp4_{ratio}", final, "local://prompt-ai-video")
+            return {
+                "status": "success",
+                "filepath": str(final),
+                "filename": final.name,
+                "stream_url": _stream_url(str(final)),
+                "scenes": scene_prompts,
+                "narration": narration_lines,
+            }
+        except Exception as e:
+            _fail(e)
+        finally:
+            safe_unlink(narration_mp3, *[Path(p) for p in img_paths])
+
+    return {"job_id": jobs.submit(work, "Prompt to AI Video")} if req.background else work()
 
 
 @app.get("/api/worship/verses")

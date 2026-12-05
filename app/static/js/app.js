@@ -903,6 +903,76 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const aiVideoPromptInput = document.getElementById('aiVideoPromptInput');
+  const aiVideoSceneCount = document.getElementById('aiVideoSceneCount');
+  const aiVideoVoiceLang = document.getElementById('aiVideoVoiceLang');
+  const chkAiVideoCaptions = document.getElementById('chkAiVideoCaptions');
+  const btnGeneratePromptVideo = document.getElementById('btnGeneratePromptVideo');
+
+  if (btnGeneratePromptVideo) {
+    btnGeneratePromptVideo.addEventListener('click', async () => {
+      const prompt = (aiVideoPromptInput && aiVideoPromptInput.value.trim()) || '';
+      if (!prompt) {
+        alert("Please describe the video you want to generate!");
+        return;
+      }
+
+      btnGeneratePromptVideo.disabled = true;
+      btnGeneratePromptVideo.textContent = "⏳ Generating AI Scenes, Voiceover & Video...";
+      videoResultCard.style.display = 'none';
+
+      try {
+        const resp = await fetch('/api/video/prompt-to-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            aspect_ratio: currentAspectRatio,
+            scene_count: aiVideoSceneCount ? parseInt(aiVideoSceneCount.value, 10) : 4,
+            voice_lang: aiVideoVoiceLang ? aiVideoVoiceLang.value : 'en',
+            burn_subtitles: chkAiVideoCaptions ? chkAiVideoCaptions.checked : true,
+            audio_path: (videoAudioPathInput && videoAudioPathInput.value.trim()) || null,
+            channel: currentChannel()
+          })
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "AI video generation failed");
+
+        activeRenderedVideoPath = data.filepath;
+        renderedVideoFilename.textContent = data.filename;
+        const renderedVideoPlayer = document.getElementById('renderedVideoPlayer');
+        if (renderedVideoPlayer && data.stream_url) {
+          renderedVideoPlayer.src = data.stream_url;
+          renderedVideoPlayer.load();
+        }
+        videoResultCard.style.display = 'block';
+        videoResultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        fetch('/api/metadata/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topic: prompt.slice(0, 80),
+            transcript: (data.narration || []).join(' '),
+            niche: 'general',
+            is_short: currentAspectRatio === '9:16'
+          })
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then(m => {
+            if (m) fillMetadataCard(document.getElementById('worshipMetadataCard'), m);
+          })
+          .catch(() => {});
+      } catch (e) {
+        alert("AI Video error: " + e.message);
+      } finally {
+        btnGeneratePromptVideo.disabled = false;
+        btnGeneratePromptVideo.textContent = "🚀 Generate Complete AI Video from Prompt";
+      }
+    });
+  }
+
   btnGenerateSceneImg.addEventListener('click', async () => {
     const prompt = scenePromptInput.value.trim();
     if (!prompt) {

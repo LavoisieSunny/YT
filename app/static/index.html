@@ -440,12 +440,42 @@
     <section id="tab-video-studio" class="tab-pane">
       <div class="hero-strip">
         <div class="hero-text">
-          <h1>AI Video Creation Studio (Jesus & Worship Edits)</h1>
-          <p>Turn sacred images into 60fps cinematic camera motion, expand missing scenes with FLUX AI, and sync to your music.</p>
+          <h1>AI Video Creation Studio</h1>
+          <p>Generate complete AI videos directly from your prompt (auto scenes + AI voiceover + motion), or build a custom storyboard.</p>
         </div>
         <div class="cloud-badge">
           <span class="pulse-dot"></span>
           <span>Zero Local RAM Load (Cloud Scene Generation)</span>
+        </div>
+      </div>
+
+      <!-- 1-Click Prompt to Full AI Video -->
+      <div class="studio-panel" style="margin-bottom: 18px;">
+        <div class="panel-header">
+          <h3>✨ Quick Prompt-to-Video Generator (Auto Scenes + AI Voiceover + Captions)</h3>
+          <span class="panel-tag">1-CLICK AI VIDEO</span>
+        </div>
+        <div class="form-group">
+          <label>Describe the Video You Want</label>
+          <textarea id="aiVideoPromptInput" rows="2" placeholder="e.g. A peaceful 30-second motivational video about morning gratitude with golden mountain sunrise scenes and calm inspiring narration..."></textarea>
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <select id="aiVideoSceneCount" class="studio-select" style="padding: 8px 10px; font-size: 12px;">
+            <option value="3">3 AI Scenes (~20s)</option>
+            <option value="4" selected>4 AI Scenes (~30s)</option>
+            <option value="6">6 AI Scenes (~45s)</option>
+          </select>
+          <select id="aiVideoVoiceLang" class="studio-select" style="padding: 8px 10px; font-size: 12px;">
+            <option value="en" selected>English AI Voiceover</option>
+            <option value="hi">Hindi AI Voiceover</option>
+          </select>
+          <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
+            <input type="checkbox" id="chkAiVideoCaptions" checked>
+            <span>Burn Captions</span>
+          </label>
+          <button class="btn-primary" id="btnGeneratePromptVideo" style="flex: 1; min-width: 220px; padding: 10px 16px;">
+            🚀 Generate Complete AI Video from Prompt
+          </button>
         </div>
       </div>
 

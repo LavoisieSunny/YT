@@ -117,25 +117,26 @@ def _download_image(url: str, output_path: Path, attempts: int = 3) -> str:
 
 def generate_ai_scene_image(prompt: str, aspect_ratio: str, output_path: Path) -> str:
     """
-    Generates a high-detail cinematic scene via Cloud FLUX.1.
+    Generates a high-detail cinematic scene via Cloud FLUX.1 (with Turbo fallback).
     Zero local RAM usage: streaming download directly to disk.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     
-    # Enrich prompt for sacred / cinematic worship aesthetics
-    cinematic_prompt = f"cinematic biblical masterpiece, {prompt}, 8k resolution, volumetric golden hour sacred lighting, highly detailed, dramatic atmosphere, cinematic composition, photorealistic, Unreal Engine 5 render style"
+    cinematic_prompt = f"{prompt}, cinematic composition, dramatic lighting, 8k resolution, highly detailed, photorealistic"
     encoded = urllib.parse.quote(cinematic_prompt)
 
-    # Resolution according to aspect ratio
     if aspect_ratio == "9:16":
         width, height = 768, 1344
     else: # 16:9
         width, height = 1344, 768
 
     seed = random.randint(1000, 999999)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={seed}"
-
-    return _download_image(url, output_path)
+    try:
+        url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&seed={seed}"
+        return _download_image(url, output_path, attempts=2)
+    except Exception:
+        url_turbo = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=turbo&nologo=true&seed={seed + 1}"
+        return _download_image(url_turbo, output_path, attempts=2)
 
 # ============================================================================
 # SHARED RENDER PIPELINE (worship + kids)
