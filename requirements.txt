@@ -12,6 +12,7 @@ pillow>=10.0              # diagram cards for the reel's bottom panel
 opencv-python-headless>=4.9   # clipper face tracking (default reframing mode)
 pywin32>=306; sys_platform == "win32"   # Windows SAPI narrator fallback + voice-sample generation
 edge-tts>=6.1.0           # recommended narrator voice for Kids studio (any OS, needs internet)
+gTTS>=2.5.0               # natural Google TTS fallback when edge-tts is blocked
 
 # --- optional (uncomment) ---
 # demucs>=4.0.1           # LOCAL vocal/instrument separation (needs ~3 GB RAM, slow on CPU)

@@ -115,93 +115,29 @@ def _download_image(url: str, output_path: Path, attempts: int = 3) -> str:
             _t.sleep(2 * (i + 1))
     raise RuntimeError(f"Could not generate scene image after {attempts} tries: {last}")
 
-def _wikimedia_scene_image(prompt: str, output_path: Path) -> Optional[str]:
-    """Free, no-key real photography fallback via Wikimedia Commons."""
-    try:
-        words = [w for w in re.sub(r"[^a-zA-Z0-9\s]", " ", prompt).split() if len(w) > 3][:4]
-        query = " ".join(words) or "golden sunrise nature"
-        r = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            params={
-                "action": "query", "generator": "search", "gsrnamespace": "6",
-                "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": "6",
-                "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": "1280", "format": "json",
-            },
-            headers={"User-Agent": "ReelCraftStudio/1.2 (local creator app)"},
-            timeout=10,
-        )
-        if not r.ok:
-            return None
-        pages = list((r.json().get("query") or {}).get("pages", {}).values())
-        random.shuffle(pages)
-        for pg in pages:
-            ii = (pg.get("imageinfo") or [{}])[0]
-            mime = (ii.get("mime") or "").lower()
-            img_url = ii.get("thumburl") or ii.get("url")
-            if img_url and ("jpeg" in mime or "png" in mime or "webp" in mime):
-                try:
-                    return _download_image(img_url, output_path, attempts=1)
-                except Exception:
-                    continue
-    except Exception as e:
-        logger.warning("Wikimedia fallback failed: %s", e)
-    return None
-
-
-def _pillow_cinematic_backdrop(aspect_ratio: str, output_path: Path, seed: int = 0) -> str:
-    """Offline-safe cinematic gradient + radial glow backdrop so video generation never crashes."""
-    from PIL import Image, ImageDraw
-    w, h = (768, 1344) if aspect_ratio == "9:16" else (1344, 768)
-    palettes = [
-        ((15, 23, 42), (88, 28, 135), (245, 158, 11)),   # midnight -> purple -> gold glow
-        ((12, 24, 38), (15, 76, 117), (251, 191, 36)),   # deep ocean -> teal -> sunrise
-        ((24, 18, 30), (120, 53, 15), (253, 224, 71)),   # warm amber -> golden hour
-        ((10, 25, 20), (20, 83, 45), (167, 243, 208)),   # peaceful forest -> soft mint
-    ]
-    c1, c2, glow = palettes[seed % len(palettes)]
-    img = Image.new("RGB", (w, h), c1)
-    draw = ImageDraw.Draw(img)
-    for y in range(h):
-        t = y / max(1, h - 1)
-        col = tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
-        draw.line([(0, y), (w, y)], fill=col)
-    # Soft radial horizon glow
-    cx, cy = w // 2, int(h * 0.42)
-    for r in range(min(w, h) // 2, 10, -12):
-        alpha = 0.04
-        col = tuple(int(c2[i] * (1 - alpha) + glow[i] * alpha) for i in range(3))
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(str(output_path), "JPEG", quality=92)
-    return str(output_path)
-
-
-def _pollinations_with_fallback(encoded_prompt: str, aspect_ratio: str, output_path: Path, seed: int, raw_prompt: str = "") -> str:
-    """Tries Pollinations free 512x512 tier, then Wikimedia Commons real photos, then Pillow cinematic backdrop."""
+def _pollinations_with_fallback(encoded_prompt: str, aspect_ratio: str, output_path: Path, seed: int) -> str:
+    """Pollinations free tier allows 512x512 (larger sizes like 768x1344 return 402 Payment Required).
+    `_motion_vf` automatically scales & crops 512x512 cleanly to 1080x1920 or 1920x1080."""
     for model in ("flux", "turbo"):
         try:
             url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=512&height=512&model={model}&nologo=true&seed={seed}"
-            return _download_image(url, output_path, attempts=1)
+            return _download_image(url, output_path, attempts=2)
         except Exception as e:
             logger.warning("Pollinations %s failed (%s)", model, e)
             seed += 1
-    if raw_prompt:
-        wm = _wikimedia_scene_image(raw_prompt, output_path)
-        if wm:
-            return wm
-    return _pillow_cinematic_backdrop(aspect_ratio, output_path, seed)
+    raise RuntimeError("Pollinations image generation unavailable right now. Please try again in a moment.")
 
 
 def generate_ai_scene_image(prompt: str, aspect_ratio: str, output_path: Path) -> str:
     """
-    Generates a high-detail cinematic scene via Cloud FLUX.1 (with Wikimedia & offline backdrop fallbacks).
+    Generates a high-detail cinematic scene via Cloud FLUX.1 (with Turbo fallback).
     Zero local RAM usage: streaming download directly to disk.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     cinematic_prompt = f"{prompt}, cinematic composition, dramatic lighting, 8k resolution, highly detailed, photorealistic"
     encoded = urllib.parse.quote(cinematic_prompt)
     seed = random.randint(1000, 999999)
-    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, seed, raw_prompt=prompt)
+    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, seed)
 
 # ============================================================================
 # SHARED RENDER PIPELINE (worship + kids)
@@ -437,7 +373,7 @@ def generate_kids_scene_image(prompt: str, style_id: str, aspect_ratio: str, out
     encoded = urllib.parse.quote(kids_prompt)
 
     img_seed = seed if seed is not None else random.randint(1000, 999999)
-    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, img_seed, raw_prompt=prompt)
+    return _pollinations_with_fallback(encoded, aspect_ratio, output_path, img_seed)
 
 
 VOICES = {"en": "en-US-AnaNeural", "hi": "hi-IN-SwaraNeural"}
@@ -459,14 +395,14 @@ def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en"
     errors = []
     voice_name = VOICES.get(lang, VOICES["en"])
 
-    # --- 1. edge-tts
+    # --- 1. edge-tts (fast timeout so blocked networks don't stall)
     try:
         import asyncio
         import edge_tts  # type: ignore
 
         async def _go():
             comm = edge_tts.Communicate(text, voice_name, rate="-5%", pitch="+4Hz")
-            await comm.save(str(output_path.with_suffix(".tts.mp3")))
+            await asyncio.wait_for(comm.save(str(output_path.with_suffix(".tts.mp3"))), timeout=8.0)
 
         asyncio.run(_go())
         raw = output_path.with_suffix(".tts.mp3")
@@ -478,8 +414,25 @@ def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en"
         errors.append("edge-tts not installed")
     except Exception as e:
         errors.append(f"edge-tts failed: {e}")
+        safe_unlink(output_path.with_suffix(".tts.mp3"))
 
-    # --- 2. Windows SAPI
+    # --- 2. gTTS (Google Translate TTS - natural English/Hindi voice, works when Bing Edge-TTS is blocked)
+    raw_gtts = output_path.with_suffix(".gtts.mp3")
+    try:
+        from gtts import gTTS  # type: ignore
+        tts_lang = "hi" if lang == "hi" else "en"
+        gTTS(text=text, lang=tts_lang, tld="com" if tts_lang == "en" else "co.in", slow=False).save(str(raw_gtts))
+        run_ffmpeg(["-i", str(raw_gtts), "-af", "equalizer=f=3000:t=q:w=1.2:g=1.5,loudnorm=I=-16:TP=-1.5:LRA=11",
+                    "-ar", "44100", "-b:a", "192k", str(output_path)], what="Narrator polish")
+        return str(output_path)
+    except ImportError:
+        errors.append("gTTS not installed")
+    except Exception as e:
+        errors.append(f"gTTS failed: {e}")
+    finally:
+        safe_unlink(raw_gtts)
+
+    # --- 3. Windows SAPI (offline fallback)
     raw_wav = output_path.with_suffix(".raw.wav")
     try:
         import win32com.client  # type: ignore

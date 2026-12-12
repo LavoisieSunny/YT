@@ -184,7 +184,7 @@ def ensure_voice_samples_generated(static_dir: Path, force: bool = False):
 
                 async def _synth():
                     comm = edge_tts.Communicate(profile["sample_phrase"], voice_name)
-                    await comm.save(str(raw_tts))
+                    await asyncio.wait_for(comm.save(str(raw_tts)), timeout=8.0)
 
                 asyncio.run(_synth())
                 if raw_tts.exists() and raw_tts.stat().st_size > 500:
@@ -192,6 +192,17 @@ def ensure_voice_samples_generated(static_dir: Path, force: bool = False):
                     is_neural = True
             except Exception as e:
                 logger.warning(f"Edge-TTS sample fallback for {pid}: {e}")
+
+            if src_file is None:
+                try:
+                    from gtts import gTTS  # type: ignore
+                    tld_map = {"british_indie": "co.uk", "desi_fusion": "co.in", "heavenly_angel_choir": "co.uk"}
+                    gTTS(text=profile["sample_phrase"], lang="en", tld=tld_map.get(pid, "com")).save(str(raw_tts))
+                    if raw_tts.exists() and raw_tts.stat().st_size > 500:
+                        src_file = raw_tts
+                        is_neural = True
+                except Exception as e:
+                    logger.warning(f"gTTS sample fallback for {pid}: {e}")
 
             if src_file is None:
                 import win32com.client
