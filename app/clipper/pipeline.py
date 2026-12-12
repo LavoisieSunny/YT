@@ -16,7 +16,7 @@ from app import jobs
 from app.clipper.engine import _loudness_per_second, format_timestamp, is_url, probe_video_metadata
 from app.clipper.source import download_audio_only
 from app.clipper.transcript import (fetch_youtube_captions, load_cached, parse_srt_vtt, save_cached, source_key,
-                                    transcribe_audio, whisper_available)
+                                    transcribe_audio, whisper_available, devanagari_to_hinglish)
 from app.clipper.viral import find_moments, tier_for
 from app.clipper.visuals import plan_cards_offline
 from app.config import BASE_DIR, get_settings
@@ -137,6 +137,9 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
     found = find_moments(words, clip_duration, max_clips, total, _energy_fn(media), api_key,
                          {"worship": "worship / sermon", "kids": "kids content", "motivation": "motivation"}.get(niche, ""))
     jobs.report_fraction(1.0)
+    for c in found["clips"]:            # score on the original words, then show everything in Hinglish
+        c["hook_title"], c["text"] = devanagari_to_hinglish(c["hook_title"]), devanagari_to_hinglish(c["text"])
+        c["words"] = [(a, b, devanagari_to_hinglish(t)) for a, b, t in c["words"]]
 
     out = []
     keep = [c for c in found["clips"] if c["rating"] >= 40] or found["clips"][:1]      # never show filler: weak candidates are hidden

@@ -72,11 +72,18 @@ EMOTION = {"love", "fear", "hate", "afraid", "angry", "proud", "cry", "cried", "
            "lost", "alone", "happy", "sad", "scared", "dream", "dreams", "hope", "regret", "grateful", "ashamed"}
 FILLERS = {"um", "uh", "umm", "uhh", "erm", "hmm", "basically", "literally", "actually", "honestly"}
 
+# Hindi equivalents, so a Hindi transcript is not scored as "no value"
+VALUE_LIST |= {"पहला", "पहली", "दूसरा", "दूसरी", "तीसरा", "नियम", "तरीका", "कारण"}
+VALUE_EXPLAIN |= {"क्योंकि", "मतलब", "इसलिए", "उदाहरण", "फर्क", "यानी"}
+VALUE_INSIGHT |= {"सच", "गलती", "राज़", "समझ", "सीखा", "ज़रूरी", "जरूरी", "समस्या"}
+EMOTION |= {"प्यार", "डर", "गुस्सा", "दर्द", "अकेला", "खुश", "दुख", "सपना", "उम्मीद"}
+CONTINUATION |= {"और", "लेकिन", "तो", "क्योंकि", "पर", "या", "फिर"}
+
 _NUM = re.compile(r"\d")
 
 
 def _norm(w: str) -> str:
-    return re.sub(r"[^\w']", "", w.lower(), flags=re.UNICODE)
+    return re.sub(r"[^\w'\u0900-\u0963]", "", w.lower(), flags=re.UNICODE)
 
 
 # ----------------------------------------------------------------------------- segmentation
@@ -178,6 +185,8 @@ def generate_candidates(segs: List[Dict], target: float, total_dur: float,
         strong, weak = promo_hits(s["text"])
         bad.append(strong >= 1)
     cands: List[Dict] = []
+    # Hindi auto-captions often carry no punctuation: then any utterance end may close a clip
+    unpunctuated = sum(s["punct_end"] for s in segs) < 0.05 * max(1, len(segs))
     for i, first in enumerate(segs):
         ends: List[Tuple[int, float]] = []
         j = i
@@ -185,7 +194,7 @@ def generate_candidates(segs: List[Dict], target: float, total_dur: float,
             dur = segs[j]["end"] - first["start"]
             if dur > max_len:
                 break
-            if dur >= min_len and (segs[j]["punct_end"] or segs[j]["gap_after"] >= 0.8):
+            if dur >= min_len and (unpunctuated or segs[j]["punct_end"] or segs[j]["gap_after"] >= 0.8):
                 ends.append((j, dur))
             j += 1
         for jj, dur in ends[:8]:                                   # every natural end point is its own candidate

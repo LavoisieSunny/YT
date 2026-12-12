@@ -39,7 +39,7 @@ def source_key(source: str, size: int = 0, mtime: float = 0.0) -> str:
 
 
 def load_cached(key: str) -> Optional[Dict]:
-    f = CACHE_DIR / f"{key}.json"
+    f = CACHE_DIR / f"{key}.v2.json"
     if not f.exists():
         return None
     try:
@@ -54,7 +54,7 @@ def save_cached(key: str, data: Dict) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = CACHE_DIR / f"{key}.json.tmp"
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(CACHE_DIR / f"{key}.json")
+    tmp.replace(CACHE_DIR / f"{key}.v2.json")
 
 
 def clear_cache() -> int:
@@ -111,9 +111,21 @@ def parse_json3(data: Dict) -> List[Word]:
     return out
 
 
+def original_language(info: Dict) -> Optional[str]:
+    """Language actually SPOKEN by the people on screen (not a YouTube auto-dub)."""
+    audio = [f for f in (info.get("formats") or []) if f.get("acodec") not in (None, "none") and f.get("language")]
+    if audio:
+        best = max(audio, key=lambda f: f.get("language_preference") or -1)
+        if (best.get("language_preference") or -1) > 0:
+            return best["language"].split("-")[0]
+    lang = info.get("language")
+    return lang.split("-")[0] if lang else None
+
+
 def _candidate_tracks(info: Dict, prefer: Optional[str]) -> List[Tuple[str, str, str]]:
     """Returns candidate (kind, lang, url) json3 tracks in priority order.
     Manual subtitles beat auto-captions; original audio transcripts (*-orig) beat translated."""
+    target = prefer or original_language(info)
     langs: List[str] = []
     base_langs = [l for l in [prefer, info.get("language"), "hi", "en", "en-US"] if l]
     for l in base_langs:
@@ -129,9 +141,9 @@ def _candidate_tracks(info: Dict, prefer: Optional[str]) -> List[Tuple[str, str,
                          ("youtube_auto_captions", info.get("automatic_captions") or {})):
         # Any *-orig track in the bucket is the true spoken language: put it ahead of non-orig fallbacks
         orig_keys = [k for k in bucket if k.endswith("-orig")]
-        if prefer:
-            pref_keys = [k for k in langs if k.startswith(prefer) and k in bucket]
-            order = pref_keys + orig_keys + [k for k in langs if k in bucket] + list(bucket.keys())
+        if target:
+            # ONLY the spoken (or requested) language. Never fall back to a translation: no track -> Whisper.
+            order = sorted([k for k in bucket if k.split("-")[0] == target], key=lambda k: not k.endswith("-orig"))
         else:
             order = orig_keys + [k for k in langs if k in bucket] + list(bucket.keys())
         for lang in order:
@@ -270,42 +282,68 @@ _MATRA = {
 }
 
 
+_COMMON = dict(p.split(":") for p in (
+    "है:hai हैं:hain में:mein मैं:main नहीं:nahi हूँ:hoon हूं:hoon क्यों:kyun क्योंकि:kyunki यह:yeh ये:ye वह:woh वो:woh "
+    "और:aur को:ko की:ki का:ka के:ke से:se पर:par तो:toh भी:bhi ही:hi था:tha थे:the थी:thi क्या:kya कि:ki हाँ:haan हां:haan "
+    "यहाँ:yahan वहाँ:wahan आप:aap बहुत:bahut लिए:liye रहा:raha रही:rahi रहे:rahe जाता:jaata आता:aata "
+    "बात:baat साथ:saath ज़िंदगी:zindagi लड़की:ladki लड़का:ladka आपको:aapko आपका:aapka आपकी:aapki").split())
+_VOWEL_SIGNS = set(_MATRA)
+_NUKTA, _VIRAMA = "\u093C", "\u094D"
+
+
+def _word_to_latin(word: str) -> str:
+    units = []                                   # [consonant, vowel, is_inherent_vowel, nasal]
+    i, n = 0, len(word)
+    while i < n:
+        ch = word[i]
+        if i + 1 < n and word[i + 1] == _NUKTA:
+            ch = {"क": "q", "ज": "z", "फ": "f", "ड": "r", "ढ": "rh"}.get(ch, _CONS.get(ch, ch))
+            i += 1
+            cons = ch
+        else:
+            cons = _CONS.get(ch)
+        if cons:
+            nxt = word[i + 1] if i + 1 < n else ""
+            if nxt == _VIRAMA:
+                units.append([cons, "", False, ""]); i += 1
+            elif nxt in _VOWEL_SIGNS:
+                units.append([cons, _MATRA[nxt], False, ""]); i += 1
+            else:
+                units.append([cons, "a", True, ""])
+        elif ch in _VOWELS:
+            units.append(["", _VOWELS[ch], False, ""])
+        elif ch in ("ं", "ँ") and units:
+            units[-1][3] = "n"
+        elif ch == "ः" and units:
+            units[-1][3] = "h"
+        elif "०" <= ch <= "९":
+            units.append([str(ord(ch) - ord("०")), "", False, ""])
+        elif not "\u0900" <= ch <= "\u097F":
+            units.append([ch, "", False, ""])
+        elif ch == "।":
+            units.append([".", "", False, ""])
+        i += 1
+    # schwa deletion: final 'a' is silent; a middle one too in vowel-consonant-[a]-consonant-vowel (करना -> karna)
+    last = len(units) - 1
+    while last >= 0 and not units[last][0].isalpha() and not units[last][1]:
+        last -= 1
+    if last > 0 and units[last][2] and not units[last][3]:
+        units[last][1] = ""
+    if last > 0 and units[last][1] == "ee" and not units[last][3]:
+        units[last][1] = "i"
+    for k in range(last - 1, 0, -1):
+        c, v, inherent, nasal = units[k]
+        if inherent and not nasal and units[k - 1][1] and units[k + 1][0] and units[k + 1][1]:
+            units[k][1] = ""
+    return "".join(c + v + nz for c, v, _, nz in units)
+
+
 def devanagari_to_hinglish(text: str) -> str:
-    """Fast phonetic Devanagari -> Hinglish transliterator (preserves word boundaries & timestamps)."""
+    """Devanagari -> readable Hinglish. Word boundaries (and so timestamps) are preserved."""
     if not text or not any("\u0900" <= ch <= "\u097F" for ch in text):
         return text
-    out: List[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        ch = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        # Nukta consonants (2-char sequence)
-        if nxt == "\u093C" and (ch + nxt) in _CONS:
-            ch = ch + nxt
-            i += 1
-            nxt = text[i + 1] if i + 1 < n else ""
-        if ch in _CONS:
-            out.append(_CONS[ch])
-            if nxt == "\u094D":  # halant (virama): suppress inherent 'a'
-                i += 1
-            elif nxt in _MATRA:
-                out.append(_MATRA[nxt])
-                i += 1
-            elif nxt and nxt not in (" ", "\t", "\n", ".", ",", "!", "?", "।", ":", ";", "-", "\"", "'"):
-                out.append("a")
-        elif ch in _VOWELS:
-            out.append(_VOWELS[ch])
-        elif ch in ("ं", "ँ"):
-            out.append("n")
-        elif ch == "ः":
-            out.append("h")
-        elif ch == "।":
-            out.append(".")
-        elif "०" <= ch <= "९":
-            out.append(str(ord(ch) - ord("०")))
-        elif "\u0900" <= ch <= "\u097F":
-            pass
-        else:
-            out.append(ch)
-        i += 1
-    return "".join(out)
+
+    def conv(m):
+        w = m.group(0)
+        return _COMMON.get(w) or _word_to_latin(w)
+    return re.sub(r"[\u0900-\u0963\u0966-\u097F]+", conv, text).replace("।", ".")

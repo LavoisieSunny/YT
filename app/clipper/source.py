@@ -81,6 +81,20 @@ def download_audio_only(url: str, cache_dir: Path) -> Path:
     return f
 
 
+def pick_streams(formats: List[Dict]) -> Tuple[Optional[Dict], Optional[Dict]]:
+    """(video, audio). Audio MUST be the original spoken language, never a YouTube auto-dub."""
+    has = lambda f, k: f.get(k) not in (None, "none")
+    direct = lambda f: str(f.get("protocol", "")).startswith("http")
+    vids = [f for f in formats if f.get("vcodec") != "none" and f.get("height") and f["height"] <= 1080 and f.get("url")]
+    auds = [f for f in formats if has(f, "acodec") and f.get("url")]
+    video = max(vids, key=lambda f: (not has(f, "acodec"), str(f.get("vcodec", "")).startswith("avc1"),
+                                     f["height"], direct(f), f.get("tbr") or 0), default=None)
+    audio = max(auds, key=lambda f: (f.get("language_preference") or -1, not has(f, "vcodec"),
+                                     not str(f.get("format_id", "")).endswith("-drc"), direct(f),
+                                     f.get("abr") or f.get("tbr") or 0), default=None)
+    return video, audio
+
+
 def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optional[Path]:
     """Section download via direct stream cutting (+yt-dlp fallback).  Returns the file or None."""
     # Method 1: Direct stream URL extraction + FFmpeg range cut (fastest, never downloads full video)
@@ -89,16 +103,14 @@ def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optiona
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
             formats = info.get("formats", []) if info else []
-            vf = [f for f in formats if f.get("vcodec") != "none" and f.get("height") and f.get("height") <= 1080 and f.get("url")]
-            af = [f for f in formats if f.get("acodec") != "none" and f.get("url")]
-            if vf:
-                v_cand = sorted(vf, key=lambda x: (str(x.get("vcodec", "")).startswith("avc1"), x.get("height", 0), x.get("tbr", 0) or 0))[-1]
+            v_cand, a_cand = pick_streams(formats)
+            if v_cand:
                 target_out = out_stem.with_suffix(".mp4")
-                if af:
-                    a_cand = sorted(af, key=lambda x: (not str(x.get("format_id", "")).endswith("-drc"), x.get("tbr", 0) or x.get("abr", 0) or 0))[-1]
+                if a_cand:
                     cmd = [
                         "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
                         "-ss", str(s0), "-to", str(s1), "-i", a_cand["url"],
+                        "-map", "0:v:0", "-map", "1:a:0",
                         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "192k", "-shortest", str(target_out)
                     ]
