@@ -24,6 +24,7 @@ from app.channels import get_channel, list_channels, save_channels
 from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper_temp, render_viral_clip
 from app.clipper import pipeline as clip_pipeline
 from app.clipper.reel import render_reel
+from app.kids.rhyme_maker import make_rhyme
 from app.clipper.transcript import load_cached as load_transcript, whisper_available
 from app.exporter import build_pack
 from app.metadata.generator import generate as generate_metadata
@@ -957,6 +958,26 @@ def api_trim_media(req: TrimMediaRequest):
 
 
 # ------------------------------------------------------------------ kids
+class KidsRhymeRequest(BaseModel):
+    reference: str = ""
+    topic: str
+    lang: str = "hi"
+    aspect_ratio: str = "16:9"
+
+
+@app.post("/api/kids/rhyme")
+def api_kids_rhyme(req: KidsRhymeRequest):
+    out = get_download_dir("kids") / "Kids_Rhymes" / f"Rhyme_{int(time.time())}.mp4"
+
+    def work():
+        ensure_disk(out.parent, 2.0)
+        res = make_rhyme(req.reference, req.topic, req.lang, req.aspect_ratio, out, get_temp_dir(BASE_DIR))
+        _history("kids_video", out.name, "Kids Rhyme Maker", "", f"mp4_kids_{req.aspect_ratio}", out, "local://kids-rhyme-maker")
+        return {**res, "stream_url": _stream_url(str(out))}
+
+    return {"job_id": jobs.submit(work, "Kids rhyme video")}
+
+
 @app.get("/api/kids/styles")
 def api_kids_styles():
     return get_kids_styles()
