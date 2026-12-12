@@ -59,7 +59,7 @@
   }
 
   // ---------------------------------------------------------------- state
-  const state = { analysis: null, selected: null, edits: {}, renders: {}, analyzeJob: {}, renderJob: {}, tab: 'yt', busy: false };
+  const state = { analysis: null, selected: null, edits: {}, renders: {}, analyzeJob: {}, renderJob: {}, allJob: {}, tab: 'yt', busy: false };
 
   // ---------------------------------------------------------------- capabilities
   async function loadCaps() {
@@ -308,8 +308,85 @@
     return wrap;
   }
 
+  // ---------------------------------------------------------------- download all + Word (.docx)
+  async function downloadAllReels() {
+    const a = state.analysis;
+    if (!a || !a.clips || !a.clips.length) { toast('Analyze a video first.', true); return; }
+    if ($('cpPerm').value === 'not_sure') { toast("Pick 'My own video' or 'I have permission' first", true); return; }
+
+    const btn = $('cpDownloadAll'), cancel = $('cpAllCancel'), bar = $('cpAllBar'), fill = $('cpAllFill'), status = $('cpAllStatus'), resBox = $('cpAllResult');
+    btn.disabled = true;
+    cancel.classList.remove('cp-hidden');
+    bar.classList.remove('cp-hidden');
+    resBox.classList.add('cp-hidden');
+    clear(resBox);
+    fill.style.width = '3%';
+    status.textContent = `Preparing ${a.clips.length} reel(s)...`;
+
+    const payloadClips = a.clips.map((c) => {
+      const ed = state.edits[c.clip_id];
+      const rd = state.renders[c.clip_id];
+      return {
+        clip_id: c.clip_id,
+        rank: c.rank,
+        start_time: ed ? ed.start : c.start_time,
+        end_time: ed ? ed.end : c.end_time,
+        duration: ed ? (ed.end - ed.start) : c.duration,
+        formatted_range: c.formatted_range,
+        hook_title: ed ? ed.hook : c.hook_title,
+        layout: ed ? ed.layout : 'visual_split',
+        caption_mode: ed ? ed.capMode : 'auto',
+        subtitle_style: ed ? ed.capStyle : 'karaoke_yellow',
+        subtitle_text: ed && ed.capMode === 'custom' ? ed.custom : '',
+        visuals: ed ? ed.visuals : true,
+        face_track: ed ? ed.face : true,
+        burn_hook_banner: ed ? ed.hookBanner : true,
+        rendered_filepath: rd && !rd.draft ? rd.filepath : '',
+        postkit: c.postkit,
+        hashtags: c.hashtags,
+      };
+    });
+
+    try {
+      const r = await runJob('/api/clipper/download-all', {
+        analysis_id: a.analysis_id,
+        video_source: a.source,
+        video_title: a.video_title || '',
+        uploader: a.uploader || '',
+        channel: channel(),
+        source_permission: $('cpPerm').value,
+        clips: payloadClips,
+      }, (p, m) => {
+        fill.style.width = Math.max(3, p) + '%';
+        status.textContent = m || `Rendering (${Math.round(p)}%)...`;
+      }, state.allJob);
+
+      status.textContent = `Done! ${r.count} reel(s) + Word guide saved.`;
+      resBox.classList.remove('cp-hidden');
+      const openFolderBtn = h('button', {
+        type: 'button',
+        class: 'cp-btn cp-btn-ghost cp-small',
+        style: 'margin-top:8px',
+        text: 'Open Folder in Explorer',
+        onclick: () => api('/api/open-file', { method: 'POST', body: JSON.stringify({ filepath: r.first_video || r.docx_path }) }).catch((e) => toast(e.message, true))
+      });
+      resBox.append(
+        h('div', { text: `Saved ${r.count} video(s) + All_Reels_Post_Guide.docx to: ${r.folder}` }),
+        openFolderBtn
+      );
+    } catch (e) {
+      status.textContent = e.message === 'Cancelled' ? 'Cancelled.' : '';
+      if (e.message !== 'Cancelled') showError(e.message);
+    } finally {
+      btn.disabled = false;
+      cancel.classList.add('cp-hidden');
+    }
+  }
+
   // ---------------------------------------------------------------- wiring
   $('cpAnalyze').addEventListener('click', startAnalysis);
+  if ($('cpDownloadAll')) $('cpDownloadAll').addEventListener('click', downloadAllReels);
+  if ($('cpAllCancel')) $('cpAllCancel').addEventListener('click', () => cancelJob(state.allJob));
   $('cpSource').addEventListener('keydown', (e) => { if (e.key === 'Enter') startAnalysis(); });
   $('cpCancel').addEventListener('click', () => cancelJob(state.analyzeJob));
   $('cpBrowse').addEventListener('click', async () => {

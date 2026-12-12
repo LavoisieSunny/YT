@@ -917,7 +917,7 @@
             <select id="cpLength"><option value="30">~30 sec</option><option value="45" selected>~45 sec</option><option value="60">~60 sec</option><option value="90">~90 sec</option></select>
           </label>
           <label>Moments
-            <select id="cpCount"><option value="3">Top 3</option><option value="5" selected>Top 5</option><option value="8">Top 8</option><option value="0">Any (All top picks)</option></select>
+            <select id="cpCount"><option value="3">Top 3</option><option value="5" selected>Top 5</option><option value="8">Top 8</option><option value="12">Top 12</option><option value="15">Top 15</option><option value="0">Any (All top picks)</option></select>
           </label>
           <label>Language
             <select id="cpLang"><option value="">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option></select>
@@ -944,6 +944,21 @@
         <div class="cp-layout">
           <div class="cp-list" id="cpList" aria-label="Ranked moments"></div>
           <aside class="cp-studio" id="cpStudio" aria-label="Selected moment"></aside>
+        </div>
+        <div class="cp-card" id="cpDownloadAllBox" style="margin-top: 16px; display: flex; flex-direction: column; gap: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <h3 style="margin: 0; font-size: 14px;">📦 Download All Reels + Word Upload Guide (.docx)</h3>
+              <p style="margin: 4px 0 0; font-size: 12px; color: var(--text-muted);">Creates a folder named after the YouTube video with all rendered reels and one Word document containing titles, who to tag, descriptions &amp; hashtags.</p>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <button type="button" class="cp-btn cp-btn-primary" id="cpDownloadAll">Download All Reels + Word (.docx)</button>
+              <button type="button" class="cp-btn cp-btn-ghost cp-hidden" id="cpAllCancel">Cancel</button>
+            </div>
+          </div>
+          <div class="cp-bar cp-hidden" id="cpAllBar"><span id="cpAllFill"></span></div>
+          <div class="cp-render-status" id="cpAllStatus" aria-live="polite"></div>
+          <div id="cpAllResult" class="cp-result cp-hidden"></div>
         </div>
       </div>
     </section>

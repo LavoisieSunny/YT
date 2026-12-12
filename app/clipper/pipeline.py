@@ -123,7 +123,7 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
     settings = get_settings()
     api_key = (settings.get("gemini_api_key") or settings.get("anthropic_api_key") or "").strip()
     ig_limit = int(settings.get("ig_hashtag_limit", 5))
-    max_clips = 25 if int(max_clips) <= 0 else max(1, min(int(max_clips), 25))
+    max_clips = 40 if int(max_clips) <= 0 else max(1, min(int(max_clips), 40))
 
     jobs.set_running("Reading video info...")
     meta = probe_video_metadata(source)
@@ -145,7 +145,7 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
 
     def _build_kit(idx_clip):
         idx, c = idx_clip
-        return idx, build_postkit_ai(api_key if idx < 5 else "", c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"])
+        return idx, build_postkit_ai(api_key, c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"])
 
     kits: Dict[int, Dict] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool_exec:

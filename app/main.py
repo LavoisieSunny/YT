@@ -257,6 +257,17 @@ class RenderClipperRequest(BaseModel):
     visuals: bool = True
 
 
+class DownloadAllClipsRequest(BaseModel):
+    analysis_id: str
+    video_source: str
+    video_title: str = ""
+    uploader: str = ""
+    channel: str = ""
+    source_permission: str = "own"
+    clips: List[Dict[str, Any]]
+    background: bool = True
+
+
 class MetadataRequest(BaseModel):
     topic: str
     transcript: str = ""
@@ -1158,6 +1169,131 @@ def api_clipper_render(req: RenderClipperRequest):
             _fail(e)
 
     return {"job_id": jobs.submit(work, "Reel render")} if req.background else work()
+
+
+@app.post("/api/clipper/download-all")
+def api_clipper_download_all(req: DownloadAllClipsRequest):
+    if not req.clips:
+        raise HTTPException(status_code=400, detail="No clips provided.")
+    source = req.video_source.strip()
+    if not source:
+        raise HTTPException(status_code=400, detail="Video source is required.")
+
+    raw_title = re.sub(r'[\\/*?:"<>|]+', "", (req.video_title or "Clipped_Reels")).strip()
+    folder_name = re.sub(r"\s+", " ", raw_title)[:80].strip() or f"Clipped_Reels_{int(time.time())}"
+    out_dir = get_download_dir(req.channel) / folder_name
+
+    def work():
+        from docx import Document
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ensure_disk(out_dir, 3.0)
+        tr = load_transcript(req.analysis_id)
+        words = tr["words"] if tr else []
+        n_clips = len(req.clips)
+        rendered_entries = []
+
+        for idx, c in enumerate(req.clips, start=1):
+            if jobs.is_cancelled(jobs.current_id() or ""):
+                raise RuntimeError("Cancelled")
+            hook = str(c.get("hook_title") or f"Reel {idx}").strip()
+            slug = re.sub(r'[\\/*?:"<>|\s]+', "_", hook)[:45].strip("_") or f"reel_{idx}"
+            target_mp4 = out_dir / f"{idx:02d}_{slug}.mp4"
+            existing = str(c.get("rendered_filepath") or "")
+            if existing and os.path.exists(existing) and "draft_" not in existing:
+                jobs.message(f"Copying already-rendered reel {idx}/{n_clips}...")
+                shutil.copy2(existing, target_mp4)
+            else:
+                jobs.message(f"Rendering reel {idx}/{n_clips}: {hook[:35]}...")
+                start_t = float(c.get("start_time", 0.0))
+                dur_t = max(5.0, min(180.0, float(c.get("duration") or (float(c.get("end_time", 30.0)) - start_t))))
+                style = c.get("subtitle_style") or "karaoke_yellow"
+                if style == "hormozi_yellow":
+                    style = "karaoke_yellow"
+                with jobs.span((idx - 1) / n_clips * 92, idx / n_clips * 92):
+                    render_reel(
+                        source=source,
+                        start=start_t,
+                        duration=dur_t,
+                        words_abs=words,
+                        hook_title=hook,
+                        layout=c.get("layout") or "visual_split",
+                        caption_style=style,
+                        caption_mode=c.get("caption_mode") or "auto",
+                        custom_text=c.get("subtitle_text") or "",
+                        visuals=bool(c.get("visuals", True)),
+                        out_path=target_mp4,
+                        draft=False,
+                        face_track=bool(c.get("face_track", True)),
+                        burn_hook=bool(c.get("burn_hook_banner", True)),
+                        notes=[],
+                        cache_dir=BASE_DIR / ".clipper_temp",
+                    )
+            _history("clipper", hook or target_mp4.name, "AI Shorts Clipper (Batch)",
+                     "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600",
+                     "mp4_9x16_reel", target_mp4, source)
+            rendered_entries.append((idx, target_mp4.name, c))
+
+        jobs.message("Writing Word upload guide (.docx)...")
+        doc = Document()
+        doc.add_heading(req.video_title or folder_name, level=0)
+        creator = req.uploader or "Original Creator"
+        tag_handle = "@" + re.sub(r"[^A-Za-z0-9_.]", "", creator) if creator else ""
+        meta_p = doc.add_paragraph()
+        meta_p.add_run("Original Creator / Channel: ").bold = True
+        meta_p.add_run(f"{creator} ({tag_handle})\n")
+        meta_p.add_run("Source Link: ").bold = True
+        meta_p.add_run(f"{source}\n")
+        meta_p.add_run("Total Reels: ").bold = True
+        meta_p.add_run(str(len(rendered_entries)))
+
+        for idx, fname, c in rendered_entries:
+            kit = c.get("postkit") or {}
+            yt = kit.get("youtube") or {}
+            ig = kit.get("instagram") or {}
+            all_tags = kit.get("hashtags_30") or c.get("hashtags") or []
+
+            doc.add_heading(f"Reel {idx:02d}: {c.get('hook_title') or fname}", level=1)
+            p = doc.add_paragraph()
+            p.add_run("Video File: ").bold = True
+            p.add_run(f"{fname}  ({c.get('formatted_range', '')})\n")
+            p.add_run("Whom to Tag / Credit: ").bold = True
+            p.add_run(f"{creator} ({tag_handle}) — credit in caption & tag/collaborator if applicable\n")
+
+            doc.add_heading("Video Titles (YouTube Shorts)", level=2)
+            for t in (yt.get("titles") or [c.get("hook_title") or fname]):
+                doc.add_paragraph(str(t), style="List Bullet")
+
+            if ig.get("hooks"):
+                doc.add_heading("Instagram Hook Lines", level=2)
+                for hk in ig["hooks"]:
+                    doc.add_paragraph(str(hk), style="List Bullet")
+
+            doc.add_heading("YouTube Description", level=2)
+            doc.add_paragraph(str(yt.get("description") or ""))
+
+            doc.add_heading("Instagram Caption", level=2)
+            doc.add_paragraph(str(ig.get("caption") or ""))
+
+            doc.add_heading("Hashtags & Tags", level=2)
+            hp = doc.add_paragraph()
+            hp.add_run("All Hashtags (30): ").bold = True
+            hp.add_run(" ".join(str(x) for x in all_tags) + "\n")
+            hp.add_run("YouTube Tags Field: ").bold = True
+            hp.add_run(str(yt.get("tags_field") or ""))
+
+        docx_path = out_dir / "All_Reels_Post_Guide.docx"
+        doc.save(str(docx_path))
+        jobs.report_fraction(1.0)
+        return {
+            "status": "success",
+            "folder": str(out_dir),
+            "docx_path": str(docx_path),
+            "first_video": str(out_dir / rendered_entries[0][1]) if rendered_entries else "",
+            "count": len(rendered_entries),
+            "files": [fn for _, fn, _ in rendered_entries],
+        }
+
+    return {"job_id": jobs.submit(work, "Download All Reels + Word Guide")} if req.background else work()
 
 
 # ------------------------------------------------------------------ metadata
