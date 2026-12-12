@@ -282,9 +282,10 @@ def _llm_prompt(cands: List[Dict], niche_hint: str) -> str:
     items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1100]}" for k, c in enumerate(cands))
     return f"""You are an expert short-form video editor (YouTube Shorts / Instagram Reels).
 Below are candidate segments cut from one long video{(' (' + niche_hint + ')') if niche_hint else ''}.
-Rate each for STANDALONE short-form potential. Criteria: strong first 3 seconds, makes sense without context, a clear insight/story/emotion,
-no ads/sponsor/disclaimer/intro chatter, can be understood in under 60 seconds. Be strict: most segments deserve 40-70.
-Write a hook title in the SAME LANGUAGE as the segment (max 60 characters, truthful to what is said, no clickbait lies).
+Rate each for STANDALONE viral potential. Be VERY STRICT:
+- Boring small-talk, vague filler, greetings, or slow rambling MUST score 25-55.
+- Only score 80+ if there is a sharp hook in the first 3 seconds, a concrete insight/story/secret/number, or high emotional punch.
+- Write a punchy hook title (max 55 chars, truthful to what is said). If the segment is Hindi/Hinglish, write the hook title in crisp Hinglish (Roman script).
 
 {items}
 

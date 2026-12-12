@@ -99,12 +99,14 @@ def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optiona
                     cmd = [
                         "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
                         "-ss", str(s0), "-to", str(s1), "-i", a_cand["url"],
-                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(target_out)
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-shortest", str(target_out)
                     ]
                 else:
                     cmd = [
                         "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
-                        "-c", "copy", str(target_out)
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
+                        str(target_out)
                     ]
                 res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                 if res.returncode == 0 and target_out.exists() and target_out.stat().st_size > 10000:

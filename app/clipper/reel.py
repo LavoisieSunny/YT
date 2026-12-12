@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from app import jobs
 from app.clipper.engine import _SUB_STYLES, _cues_from_words, _transcribe_words, detect_active_speaker_crop, get_temp_dir
 from app.clipper.source import get_clip_source
+from app.clipper.transcript import devanagari_to_hinglish
 from app.clipper.visuals import plan_cards, render_card, _has_devanagari
 from app.config import BASE_DIR, get_settings
 from app.utils.ffmpeg_utils import (ensure_disk, even_cues, ffmpeg_threads, filter_path, find_font, heavy_job, probe,
@@ -66,11 +67,16 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                                  "Re-run the analysis (the source may have changed).")
             W, H = info["width"], info["height"]
 
-            # ---- words relative to the clip
+            # ---- words relative to the clip (convert Devanagari Hindi -> Hinglish so captions are crisp Hinglish)
             words = [(max(0.0, a - start), b - start, t) for a, b, t in words_abs if a >= start - 0.05 and b <= start + duration + 0.15]
             if not words and caption_mode == "auto" and not draft:
                 words = _transcribe_words(src, seek, duration, get_settings().get("whisper_model", "base"), temp, notes)
-            hindi = _has_devanagari(" ".join(w[2] for w in words) + custom_text + hook_title)
+            words = [(a, b, devanagari_to_hinglish(t) if _has_devanagari(t) else t) for a, b, t in words]
+            if _has_devanagari(custom_text):
+                custom_text = devanagari_to_hinglish(custom_text)
+            if _has_devanagari(hook_title):
+                hook_title = devanagari_to_hinglish(hook_title)
+            hindi = False
 
             # ---- visual cards
             used_layout = layout
@@ -151,10 +157,12 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             elif caption_mode != "off":
                 notes.append("No transcript for this clip, so no captions were burned in.")
             if cap_kind != "none":
-                chain.append(f"[{cur}]subtitles={ass.name}[vout]")
-                final_map = "[vout]"
-            else:
-                final_map = f"[{cur}]"
+                chain.append(f"[{cur}]subtitles={ass.name}[v_sub]")
+                cur = "v_sub"
+            # ---- sleek animated progress bar across the reel
+            bar_y = (TOP - 4) if split else (OH - 10)
+            chain.append(f"[{cur}]drawbox=x=0:y={bar_y}:w='iw*t/{duration:.2f}':h=6:color=0xf59e0b@0.95:t=fill[vout]")
+            final_map = "[vout]"
 
             # ---- encode
             out_path = Path(out_path or (BASE_DIR / "downloads" / "Viral_Clips" / f"Reel_{stamp}.mp4"))

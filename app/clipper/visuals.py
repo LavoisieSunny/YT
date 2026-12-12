@@ -310,7 +310,7 @@ def plan_cards_llm(api_key: str, words: Sequence[Word], clip_dur: float, max_car
         seg = " ".join(w[2] for w in words if c["start"] - 0.6 <= w[0] <= c["end"] + 0.3)
         chunks.append(f"[{k}] ({c['start']:.1f}s-{c['end']:.1f}s): {seg[:420]}")
     prompt = ("You design the bottom-half visual panel of a vertical short video. For each timed chunk of speech below, create ONE info card "
-              "that explains the idea visually. Use the SAME LANGUAGE as the speech. Texts must be very short.\n"
+              "that explains the idea visually. If the speech is in Hindi or Hinglish, write ALL titles, items, and labels in crisp Hinglish (Roman script); otherwise use English. Texts must be very short and punchy.\n"
               "Allowed kinds: keypoints (title + up to 3 items), steps (title + 2-4 items in order), compare (title + left/right each with label + up to 2 items), "
               "stat (title = the number only, caption = what it means).\nLimits: title <= 30 chars, item <= 34 chars, label <= 22 chars, caption <= 60 chars. No emoji.\n\n"
               + "\n".join(chunks) + '\n\nReply ONLY with JSON: {"cards":[{"id":0,"kind":"keypoints","title":"...","items":["..."]}]}')

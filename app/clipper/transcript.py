@@ -115,7 +115,7 @@ def _candidate_tracks(info: Dict, prefer: Optional[str]) -> List[Tuple[str, str,
     """Returns candidate (kind, lang, url) json3 tracks in priority order.
     Manual subtitles beat auto-captions; original audio transcripts (*-orig) beat translated."""
     langs: List[str] = []
-    base_langs = [l for l in [prefer, info.get("language"), "en", "en-US", "hi"] if l]
+    base_langs = [l for l in [prefer, info.get("language"), "hi", "en", "en-US"] if l]
     for l in base_langs:
         orig = f"{l}-orig"
         if orig not in langs:
@@ -127,7 +127,13 @@ def _candidate_tracks(info: Dict, prefer: Optional[str]) -> List[Tuple[str, str,
     seen = set()
     for kind, bucket in (("youtube_captions", info.get("subtitles") or {}),
                          ("youtube_auto_captions", info.get("automatic_captions") or {})):
-        order = [k for k in langs if k in bucket] + [k for k in bucket if k not in langs]
+        # Any *-orig track in the bucket is the true spoken language: put it ahead of non-orig fallbacks
+        orig_keys = [k for k in bucket if k.endswith("-orig")]
+        if prefer:
+            pref_keys = [k for k in langs if k.startswith(prefer) and k in bucket]
+            order = pref_keys + orig_keys + [k for k in langs if k in bucket] + list(bucket.keys())
+        else:
+            order = orig_keys + [k for k in langs if k in bucket] + list(bucket.keys())
         for lang in order:
             for fmt in bucket.get(lang, []) or []:
                 if fmt.get("ext") == "json3" and fmt.get("url"):
@@ -241,3 +247,65 @@ def parse_srt_vtt(text: str) -> List[Word]:
 
 def words_in_range(words: List[Word], start: float, end: float) -> List[Word]:
     return [w for w in words if w[0] >= start - 0.01 and w[1] <= end + 0.3]
+
+
+# ----------------------------------------------------------------------------- Devanagari -> Hinglish
+_CONS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h",
+    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f", "य़": "y",
+}
+_VOWELS = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o", "ऍ": "e",
+}
+_MATRA = {
+    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e",
+}
+
+
+def devanagari_to_hinglish(text: str) -> str:
+    """Fast phonetic Devanagari -> Hinglish transliterator (preserves word boundaries & timestamps)."""
+    if not text or not any("\u0900" <= ch <= "\u097F" for ch in text):
+        return text
+    out: List[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        # Nukta consonants (2-char sequence)
+        if nxt == "\u093C" and (ch + nxt) in _CONS:
+            ch = ch + nxt
+            i += 1
+            nxt = text[i + 1] if i + 1 < n else ""
+        if ch in _CONS:
+            out.append(_CONS[ch])
+            if nxt == "\u094D":  # halant (virama): suppress inherent 'a'
+                i += 1
+            elif nxt in _MATRA:
+                out.append(_MATRA[nxt])
+                i += 1
+            elif nxt and nxt not in (" ", "\t", "\n", ".", ",", "!", "?", "।", ":", ";", "-", "\"", "'"):
+                out.append("a")
+        elif ch in _VOWELS:
+            out.append(_VOWELS[ch])
+        elif ch in ("ं", "ँ"):
+            out.append("n")
+        elif ch == "ः":
+            out.append("h")
+        elif ch == "।":
+            out.append(".")
+        elif "०" <= ch <= "९":
+            out.append(str(ord(ch) - ord("०")))
+        elif "\u0900" <= ch <= "\u097F":
+            pass
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
