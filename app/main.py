@@ -1193,7 +1193,7 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
         rendered_entries = []
 
         for idx, c in enumerate(req.clips, start=1):
-            if jobs.is_cancelled(jobs.current_id() or ""):
+            if jobs.cancelled():
                 raise RuntimeError("Cancelled")
             hook = str(c.get("hook_title") or f"Reel {idx}").strip()
             slug = re.sub(r'[\\/*?:"<>|\s]+', "_", hook)[:45].strip("_") or f"reel_{idx}"
