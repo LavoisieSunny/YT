@@ -221,7 +221,7 @@ def analyze_long_video_for_viral_clips(video_source: str, clip_duration: int = 4
     duration = meta["duration"]
     if duration <= 0:
         raise ValueError("Could not determine the video length.")
-    max_clips = max(1, min(int(max_clips), 12))          # old code silently capped at 6
+    max_clips = 12 if int(max_clips) <= 0 else max(1, min(int(max_clips), 12))          # 0 = "Any" (all top picks)
     clip_len = float(min(max(15, clip_duration), 180, duration))
 
     tmp_audio: Optional[Path] = None
