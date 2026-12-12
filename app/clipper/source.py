@@ -51,7 +51,7 @@ def download_full_video(url: str, cache_dir: Path, max_height: int = 1080) -> Pa
         return hit
     ensure_disk(cache_dir, 5.0)
     jobs.message("Downloading the full video (needed for an exact cut)...")
-    opts = {**_BASE, "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b",
+    opts = {**_BASE, "format": f"bv*[height<={max_height}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b",
             "outtmpl": str(cache_dir / f"src_{key}.%(ext)s"), "merge_output_format": "mp4", "overwrites": True,
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [_progress_hook("video")]}
@@ -92,7 +92,7 @@ def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optiona
             vf = [f for f in formats if f.get("vcodec") != "none" and f.get("height") and f.get("height") <= 1080 and f.get("url")]
             af = [f for f in formats if f.get("acodec") != "none" and f.get("url")]
             if vf:
-                v_cand = sorted(vf, key=lambda x: (x.get("height", 0), x.get("tbr", 0) or 0))[-1]
+                v_cand = sorted(vf, key=lambda x: (str(x.get("vcodec", "")).startswith("avc1"), x.get("height", 0), x.get("tbr", 0) or 0))[-1]
                 target_out = out_stem.with_suffix(".mp4")
                 if af:
                     a_cand = sorted(af, key=lambda x: (not str(x.get("format_id", "")).endswith("-drc"), x.get("tbr", 0) or x.get("abr", 0) or 0))[-1]
@@ -106,7 +106,7 @@ def _download_section(url: str, s0: float, s1: float, out_stem: Path) -> Optiona
                         "ffmpeg", "-y", "-ss", str(s0), "-to", str(s1), "-i", v_cand["url"],
                         "-c", "copy", str(target_out)
                     ]
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                 if res.returncode == 0 and target_out.exists() and target_out.stat().st_size > 10000:
                     return target_out
     except Exception as e:

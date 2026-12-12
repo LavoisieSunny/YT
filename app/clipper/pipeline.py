@@ -7,6 +7,7 @@ ONE call: link (or file) -> transcript -> best moments -> ratings -> captions-re
       3. moment finder (reads the text; skips intro / ad / disclaimer)    ~1 s
       4. per clip: rating + why + hook title + titles/description/30 hashtags + visual-panel preview
 """
+import concurrent.futures
 import logging
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -140,11 +141,21 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
     out = []
     keep = [c for c in found["clips"] if c["rating"] >= 40] or found["clips"][:1]      # never show filler: weak candidates are hidden
     hidden = len(found["clips"]) - len(keep)
+    jobs.message(f"Writing titles, captions and hashtags for {len(keep)} clip(s)...")
+
+    def _build_kit(idx_clip):
+        idx, c = idx_clip
+        return idx, build_postkit_ai(api_key if idx < 5 else "", c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"])
+
+    kits: Dict[int, Dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool_exec:
+        for idx, kit in pool_exec.map(_build_kit, enumerate(keep)):
+            kits[idx] = kit
+
     for i, c in enumerate(keep):
-        jobs.message(f"Writing titles, captions and hashtags ({i + 1}/{len(keep)})...")
         rel = [(w[0] - c["start"], w[1] - c["start"], w[2]) for w in c["words"]]
         cards = plan_cards_offline(rel, c["duration"])
-        kit = build_postkit_ai(api_key if i < 3 else "", c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"])
+        kit = kits[i]
         tier, badge = tier_for(c["rating"])
         pct = lambda x: int(round(100 * max(0.0, min(1.0, x))))
         start, end = round(c["start"], 1), round(c["end"], 1)

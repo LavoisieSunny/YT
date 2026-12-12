@@ -199,11 +199,13 @@
     main.append(h('div', { class: 'cp-phone-wrap' }, phone));
 
     // controls
+    const durHint = h('span', { class: 'cp-hint', style: 'margin-left:8px', text: `(${Math.max(0, Math.round(ed.end - ed.start))}s)` });
+    const updDur = () => { durHint.textContent = `(${Math.max(0, Math.round(ed.end - ed.start))}s)`; };
     main.append(
       field('Hook banner (first 3.5 s)', h('input', { type: 'text', value: ed.hook, maxlength: '90', oninput: (e) => { ed.hook = e.target.value; const p = document.querySelector('.cp-ph-hook'); if (p) p.textContent = ed.hook; } })),
       h('div', { class: 'cp-row2' },
-        field('Start (seconds)', h('input', { type: 'number', value: String(ed.start), min: '0', step: '0.5', onchange: (e) => { ed.start = parseFloat(e.target.value) || 0; } })),
-        field('End (seconds)', h('input', { type: 'number', value: String(ed.end), min: '1', step: '0.5', onchange: (e) => { ed.end = parseFloat(e.target.value) || 0; } }))),
+        field('Start (seconds)', h('input', { type: 'number', value: String(ed.start), min: '0', step: '0.5', oninput: (e) => { ed.start = parseFloat(e.target.value) || 0; updDur(); } })),
+        field(h('span', {}, 'End (seconds)', durHint), h('input', { type: 'number', value: String(ed.end), min: '1', step: '0.5', oninput: (e) => { ed.end = parseFloat(e.target.value) || 0; updDur(); } }))),
       h('div', { class: 'cp-row2' },
         field('Layout', select([['visual_split', 'Speaker + diagram panel'], ['speaker_full', 'Full-screen speaker']], ed.layout, (v) => { ed.layout = v; renderStudio(); })),
         field('Captions', select([['auto', 'Auto, word highlight'], ['custom', 'My own text'], ['off', 'None']], ed.capMode, (v) => { ed.capMode = v; renderStudio(); }))));
@@ -274,10 +276,11 @@
       } catch (e) { out.textContent = e.message; }
       exportBtn.disabled = false;
     });
+    const openBtn = h('button', { type: 'button', class: 'cp-btn cp-btn-ghost cp-small', style: 'margin-left:8px', text: 'Open in Explorer', onclick: () => api('/api/open-file', { method: 'POST', body: JSON.stringify({ filepath: rd.filepath }) }).catch((e) => toast(e.message, true)) });
     return h('div', { class: 'cp-result' },
       h('div', {}, 'Reel ready: ', h('a', { href: rd.stream_url, download: rd.filename, text: rd.filename }),
         `  (${rd.layout === 'visual_split' ? 'speaker + ' + (rd.cards || 0) + ' diagram cards' : 'full-screen'}, captions: ${rd.captions})`),
-      h('div', { style: 'margin-top:8px' }, exportBtn), out);
+      h('div', { style: 'margin-top:8px' }, exportBtn, openBtn), out);
   }
 
   // ---------------------------------------------------------------- post kit (copy & paste)
