@@ -85,10 +85,18 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 hook_title = devanagari_to_hinglish(hook_title)
             hindi = False
 
-            # ---- visual cards
+            # ---- visual cards & B-roll PiP
             used_layout = layout
             card_files: List[Tuple[Path, float, float]] = []
-            if layout == "visual_split":
+            broll_file: Optional[Path] = None
+            if layout == "broll_pip":
+                from app.video_studio.pro_editor import BROLL_DIR
+                brolls = sorted(p for p in BROLL_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".mp4", ".mov")) if BROLL_DIR.exists() else []
+                if brolls:
+                    broll_file = brolls[int(start) % len(brolls)]
+                else:
+                    used_layout = "speaker_full"
+            elif layout == "visual_split":
                 plan = cards if cards else (plan_cards(words, duration, api_key) if (visuals and words) else [])
                 plan = sorted((dict(c) for c in plan), key=lambda c: float(c.get("start", 0)))
                 for n, c in enumerate(plan):  # stretch cards so the bottom half is never blank
@@ -107,6 +115,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             else:
                 used_layout = "speaker_full"
             split = used_layout == "visual_split"
+            is_broll_pip = used_layout == "broll_pip" and broll_file is not None
 
             # ---- geometry
             if split:
@@ -133,6 +142,17 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                     chain.append(f"[{prev}][c{k}]overlay=0:0:eof_action=pass[p{k}]")
                     prev = f"p{k}"
                 chain.append(f"[top][{prev}]vstack=inputs=2:shortest=1[v1]")
+            elif is_broll_pip:
+                pip_d = _even(OW * 0.34)
+                r = pip_d / 2.0
+                px, py = OW - pip_d - int(OW * 0.05), int(OH * 0.14)
+                chain.append(f"[1:v]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},setsar=1[bg]")
+                chain.append(
+                    f"[0:v]crop={min(W, H)}:{min(W, H)}:{max(0, (W - min(W, H)) // 2)}:{max(0, (H - min(W, H)) // 2)},"
+                    f"scale={pip_d}:{pip_d},format=yuva420p,"
+                    f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lte(hypot(X-{r:.1f},Y-{r:.1f}),{r - 2:.1f}),255,0)'[pip]"
+                )
+                chain.append(f"[bg][pip]overlay={px}:{py}:shortest=1[v1]")
             else:
                 chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{OH},setsar=1[spk]")
                 chain.append(_punch("spk", "v1", OW, OH))
@@ -184,6 +204,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             if info.get("has_audio"):
                 audio = (["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if not draft else []) + ["-c:a", "aac", "-b:a", "192k"]
             args = ["-ss", f"{seek:.3f}", "-i", str(Path(src).resolve())]
+            if is_broll_pip and broll_file:
+                args += ["-stream_loop", "-1", "-i", str(broll_file.resolve())]
             for png, a, b in card_files:
                 args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.2f}", "-i", str(png.resolve())]
             args += ["-filter_complex", ";".join(chain), "-map", final_map, "-map", "0:a:0?", "-t", f"{duration:.2f}",
@@ -193,14 +215,16 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 run_ffmpeg(args, what="Reel render", cwd=temp, expected=duration)
             if not out_path.exists() or out_path.stat().st_size == 0:
                 raise RuntimeError("Render failed: output was not created.")
-            if split and card_files and info.get("has_audio") and not draft:
+            if info.get("has_audio") and not draft:
                 try:
                     from app.video_studio.pro_editor import mix_sfx_at_timestamps, SFX_DIR
-                    sfx_file = SFX_DIR / "c01_transitions__01_silk_air_whoosh_fast.wav"
-                    if sfx_file.exists():
+                    sfx_ts = [a for _, a, _ in card_files] if (split and card_files) else ([0.15] if burn_hook and hook else [])
+                    sfx_name = "c01_transitions__01_silk_air_whoosh_fast.wav" if (split and card_files) else "c03_ui_pops__01_soft_wooden_pop.wav"
+                    sfx_file = SFX_DIR / sfx_name
+                    if sfx_ts and sfx_file.exists():
                         sfx_tmp = temp / f"reel_sfx_{stamp}.mp4"
                         made.append(sfx_tmp)
-                        mix_sfx_at_timestamps(str(out_path), [a for _, a, _ in card_files], sfx_tmp, str(sfx_file), sfx_gain=0.16)
+                        mix_sfx_at_timestamps(str(out_path), sfx_ts, sfx_tmp, str(sfx_file), sfx_gain=0.16)
                         if sfx_tmp.exists() and sfx_tmp.stat().st_size > 10000:
                             sfx_tmp.replace(out_path)
                 except Exception as e:

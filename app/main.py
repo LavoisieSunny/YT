@@ -1227,7 +1227,7 @@ def api_clipper_render(req: RenderClipperRequest):
     if not source:
         raise HTTPException(status_code=400, detail="Video source is required.")
     ts = int(time.time() * 1000)
-    use_reel = bool(req.analysis_id) and req.reframing_mode in ("face_track", "center_crop", "visual_split", "speaker_full") and req.layout in ("visual_split", "speaker_full")
+    use_reel = bool(req.analysis_id) and req.reframing_mode in ("face_track", "center_crop", "visual_split", "speaker_full") and req.layout in ("visual_split", "speaker_full", "broll_pip")
     out_path = get_download_dir(req.channel) / "Viral_Clips" / f"Reel_{'draft_' if req.draft else ''}{ts}.mp4"
     notes: List[str] = []
     if req.source_permission == "not_sure":

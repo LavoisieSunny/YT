@@ -249,14 +249,29 @@ def _assemble(image_paths: List[str], audio_path: str, out_video: Path, aspect_r
                 for c in clips:
                     f.write(f"file '{c.resolve().as_posix()}'\n")
 
-            with jobs.span(90, 100):
+            with jobs.span(90, 96):
                 run_ffmpeg([
                     "-f", "concat", "-safe", "0", "-i", str(concat_txt),
                     "-ss", str(start), "-t", str(total), "-i", audio_path,
                     "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
+                    "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "256k",
                     "-movflags", "+faststart", "-shortest", str(out_video),
                 ], what="Final mux", expected=total)
+            if tag == "kids" and len(scene_durs) > 1:
+                try:
+                    from app.video_studio.pro_editor import mix_sfx_at_timestamps, SFX_DIR
+                    pop_sfx = SFX_DIR / "c03_ui_pops__02_water_droplet_blip.wav"
+                    if pop_sfx.exists():
+                        acc, ts_list = 0.0, []
+                        for d_i in scene_durs[:-1]:
+                            acc += float(d_i)
+                            ts_list.append(acc)
+                        sfx_tmp = temp_dir / f"kids_sfx_{stamp}.mp4"
+                        mix_sfx_at_timestamps(str(out_video), ts_list, sfx_tmp, str(pop_sfx), sfx_gain=0.14)
+                        if sfx_tmp.exists() and sfx_tmp.stat().st_size > 10000:
+                            sfx_tmp.replace(out_video)
+                except Exception as e:
+                    logger.warning("Kids scene SFX skipped: %s", e)
             return str(out_video)
         finally:
             safe_unlink(concat_txt, *clips)

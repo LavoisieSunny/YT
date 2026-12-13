@@ -207,7 +207,7 @@
         field('Start (seconds)', h('input', { type: 'number', value: String(ed.start), min: '0', step: '0.5', oninput: (e) => { ed.start = parseFloat(e.target.value) || 0; updDur(); } })),
         field(h('span', {}, 'End (seconds)', durHint), h('input', { type: 'number', value: String(ed.end), min: '1', step: '0.5', oninput: (e) => { ed.end = parseFloat(e.target.value) || 0; updDur(); } }))),
       h('div', { class: 'cp-row2' },
-        field('Layout', select([['visual_split', 'Speaker + diagram panel'], ['speaker_full', 'Full-screen speaker']], ed.layout, (v) => { ed.layout = v; renderStudio(); })),
+        field('Layout', select([['visual_split', 'Speaker + diagram panel'], ['broll_pip', 'B-Roll + Circular Speaker PiP'], ['speaker_full', 'Full-screen speaker']], ed.layout, (v) => { ed.layout = v; renderStudio(); })),
         field('Captions', select([['auto', 'Auto, word highlight'], ['custom', 'My own text'], ['off', 'None']], ed.capMode, (v) => { ed.capMode = v; renderStudio(); }))));
     if (ed.capMode === 'auto') {
       main.append(field('Caption style', select([['karaoke_yellow', 'Yellow highlight'], ['karaoke_green', 'Green highlight'], ['minimal_white', 'Plain white']], ed.capStyle, (v) => { ed.capStyle = v; })));
