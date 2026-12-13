@@ -322,9 +322,9 @@ def plan_cards_llm(api_key: str, words: Sequence[Word], clip_dur: float, max_car
             text = "".join(b.get("text", "") for b in r.json().get("content", []))
         else:
             from app.config import get_settings
-            gmodel = get_settings().get("gemini_model") or "gemini-2.5-flash"
-            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={api_key}"
-            r = requests.post(gurl, timeout=40, json={
+            gmodel = get_settings().get("gemini_model") or "gemini-3.8-flash"
+            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent"
+            r = requests.post(gurl, timeout=40, headers={"x-goog-api-key": api_key}, json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
             })

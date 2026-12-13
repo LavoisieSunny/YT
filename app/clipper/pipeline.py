@@ -21,7 +21,7 @@ from app.clipper.viral import find_moments, tier_for
 from app.clipper.visuals import plan_cards_offline
 from app.config import BASE_DIR, get_settings
 from app.metadata.postkit import build_postkit_ai
-from app.utils.ffmpeg_utils import probe_duration
+from app.utils.ffmpeg_utils import probe_duration, heavy_job
 
 logger = logging.getLogger("clipper.pipeline")
 
@@ -105,8 +105,10 @@ def get_transcript(source: str, meta: Dict, language: Optional[str] = None) -> D
     jobs.message("Transcribing speech on this computer (first run downloads the model)...")
     model = get_settings().get("whisper_model", "base")
     try:
-        with jobs.span(20, 80):
+        with heavy_job(), jobs.span(20, 80):
             tr = transcribe_audio(audio, model, language, on_progress=jobs.report_fraction)
+    except jobs.Cancelled:
+        raise
     except Exception as e:
         logger.warning("Local transcription failed: %s", e)
         raise NoTranscript(

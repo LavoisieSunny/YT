@@ -365,6 +365,14 @@ def fetch_direct_audio_stream(url: str, output_dir: Optional[Path] = None) -> st
             return final_mp3
         return filename
 
+_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _queued_download(*args):
+    with _DOWNLOAD_SLOTS:
+        _execute_download(*args)
+
+
 def start_download_job(url: str, format_id: str, custom_download_dir: Optional[str] = None) -> str:
     if not ffmpeg_available() and (format_id.startswith("audio_") or format_id.startswith("video_")):
         raise RuntimeError("FFmpeg is required for merging/converting but was not found. Install it: winget install Gyan.FFmpeg")
@@ -391,7 +399,7 @@ def start_download_job(url: str, format_id: str, custom_download_dir: Optional[s
         }
 
     thread = threading.Thread(
-        target=_execute_download,
+        target=_queued_download,
         args=(job_id, url, format_id, out_dir),
         daemon=True
     )

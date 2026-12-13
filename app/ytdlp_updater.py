@@ -55,11 +55,24 @@ def _seed_from_bundle() -> None:
         shutil.copy2(seed, z)
 
 
+def _older_than_installed(zpath) -> bool:
+    """True when the saved zip is not newer than the pip-installed yt-dlp."""
+    try:
+        import re, zipfile
+        from importlib.metadata import version
+        with zipfile.ZipFile(zpath) as z:
+            zipped = re.search(r"__version__ = '([\d.]+)'", z.read("yt_dlp/version.py").decode()).group(1)
+        num = lambda v: tuple(int(x) for x in v.split("."))
+        return num(zipped) <= num(version("yt-dlp"))
+    except Exception:
+        return False
+
+
 def activate() -> Optional[str]:
     """Call BEFORE the first `import yt_dlp`.  Returns the zip path if it is being used."""
     _seed_from_bundle()
     z = zip_path()
-    if z.exists() and zipfile.is_zipfile(z):
+    if z.exists() and zipfile.is_zipfile(z) and not _older_than_installed(z):
         if str(z) not in sys.path:
             sys.path.insert(0, str(z))
         return str(z)

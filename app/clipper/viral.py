@@ -288,7 +288,8 @@ URL = "https://api.anthropic.com/v1/messages"
 
 
 def _llm_prompt(cands: List[Dict], niche_hint: str) -> str:
-    items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1100]}" for k, c in enumerate(cands))
+    items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1600]}
+AFTER THE CLIP (not included): {c.get('after', '')[:250]}" for k, c in enumerate(cands))
     return f"""You are an expert short-form video editor (YouTube Shorts / Instagram Reels).
 Below are candidate segments cut from one long video{(' (' + niche_hint + ')') if niche_hint else ''}.
 Rate each for STANDALONE viral potential. Be VERY STRICT:
@@ -301,10 +302,14 @@ Rate each for STANDALONE viral potential. Be VERY STRICT:
 Reply ONLY with JSON (no markdown): {{"clips":[{{"id":0,"score":0-100,"hook_title":"...","reason":"max 140 chars"}}]}}"""
 
 
+PAYOFF_RULE = ('Also return "payoff": true or false in every item. True only if the answer or punchline is INSIDE '
+               'the clip, not only in the AFTER THE CLIP text.')
+
+
 def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: int = 45) -> Optional[Dict[int, Dict]]:
     if not api_key or not cands:
         return None
-    prompt = _llm_prompt(cands, niche_hint)
+    prompt = _llm_prompt(cands, niche_hint) + "\n" + PAYOFF_RULE
     try:
         if api_key.startswith("sk-ant"):
             r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
@@ -314,9 +319,9 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
             text = "".join(b.get("text", "") for b in r.json().get("content", []))
         else:
             from app.config import get_settings
-            gmodel = get_settings().get("gemini_model") or "gemini-2.5-flash"
-            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={api_key}"
-            r = requests.post(gurl, timeout=timeout, json={
+            gmodel = get_settings().get("gemini_model") or "gemini-3.8-flash"
+            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent"
+            r = requests.post(gurl, timeout=timeout, headers={"x-goog-api-key": api_key}, json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
             })
@@ -332,7 +337,8 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
             k = int(it["id"])
             if 0 <= k < len(cands):
                 out[k] = {"score": max(0, min(100, int(it["score"]))), "hook_title": str(it.get("hook_title", ""))[:70].strip(),
-                          "reason": str(it.get("reason", ""))[:160].strip()}
+                          "reason": str(it.get("reason", ""))[:160].strip(),
+                          "payoff": str(it.get("payoff", True)).lower() != "false"}
         return out or None
     except Exception as e:
         logger.warning("LLM re-rank failed (%s) - using offline scores", e)
@@ -348,15 +354,19 @@ def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, tota
     if not cands:
         return {"clips": [], "engine": "offline", "note": "No clean standalone moment found (all candidates looked like intro/promo or were too short)."}
     pool = pick_top(cands, max(max_clips * 2, 8))
+    for c in pool[:12]:
+        c["after"] = " ".join(s["text"] for s in segs[c["j"] + 1:c["j"] + 4])
     llm = llm_rerank(api_key, pool[:12], niche_hint) if api_key else None
     results = []
     for k, c in enumerate(pool):
         rating = int(round(100 * min(0.98, max(0.0, c["raw"]) * 1.08)))
         title, reason = hook_title_offline(c["text"]), reason_for(c)
         if llm and k in llm:
-            rating = int(round(0.65 * llm[k]["score"] + 0.35 * rating))
+            rating = llm[k]["score"] if llm[k]["payoff"] else min(llm[k]["score"], 55)
             title = llm[k]["hook_title"] or title
             reason = ("Why: " + llm[k]["reason"]) if llm[k]["reason"] else reason
+        if llm and k not in llm:
+            rating = min(rating, 69)
         c.update(rating=max(20, min(99, rating)), hook_title=title, reason=reason)
         results.append(c)
     results.sort(key=lambda x: x["rating"], reverse=True)

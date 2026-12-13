@@ -103,7 +103,7 @@ def build_postkit(hook_title: str, text: str, niche: str = "general", seeds: Seq
 
 
 # ----------------------------------------------------------------------------- optional AI polish (Gemini or Claude)
-GEMINI_POSTKIT_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+GEMINI_POSTKIT_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
 def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", niche: str = "general", seeds: Sequence[str] = (),
@@ -115,7 +115,7 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
 
     gemini_key = (settings.get("gemini_api_key") or "").strip()
     anthropic_key = (settings.get("anthropic_api_key") or "").strip()
-    gemini_model = model or settings.get("gemini_model") or "gemini-2.5-flash"
+    gemini_model = model or settings.get("gemini_model") or "gemini-3.8-flash"
     anthropic_model = model or settings.get("anthropic_model") or MODEL
 
     effective_provider = provider
@@ -150,7 +150,7 @@ Return ONLY JSON: {{"yt_titles":["x3, <=60 chars, main keyword in first 40 chars
     try:
         if effective_provider == "gemini":
             url = GEMINI_POSTKIT_URL_TMPL.format(model=gemini_model, key=effective_key)
-            r = requests.post(url, timeout=35, json={
+            r = requests.post(url, timeout=35, headers={"x-goog-api-key": effective_key}, json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
             })

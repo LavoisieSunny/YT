@@ -34,6 +34,13 @@ def _hindi_font() -> Optional[str]:
     return "Nirmala UI" if __import__("sys").platform == "win32" else "Noto Sans Devanagari"
 
 
+def _punch(src: str, out: str, w: int, h: int) -> str:
+    """8% zoom for 4 seconds out of every 8."""
+    zw, zh = int(w * 1.08) // 2 * 2, int(h * 1.08) // 2 * 2
+    return (f"[{src}]split[{out}a][{out}b];[{out}b]scale={zw}:{zh},crop={w}:{h}[{out}z];"
+            f"[{out}a][{out}z]overlay=enable='gte(mod(t,8),4)':shortest=1[{out}]")
+
+
 def render_reel(source: str, start: float, duration: float, words_abs: Sequence[Tuple[float, float, str]],
                 hook_title: str = "", layout: str = "visual_split", caption_style: str = "karaoke_yellow",
                 caption_mode: str = "auto", custom_text: str = "", visuals: bool = True,
@@ -83,6 +90,10 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             card_files: List[Tuple[Path, float, float]] = []
             if layout == "visual_split":
                 plan = cards if cards else (plan_cards(words, duration, api_key) if (visuals and words) else [])
+                plan = sorted((dict(c) for c in plan), key=lambda c: float(c.get("start", 0)))
+                for n, c in enumerate(plan):  # stretch cards so the bottom half is never blank
+                    c["start"] = 0.3 if n == 0 else float(c.get("start", 0))
+                    c["end"] = float(plan[n + 1].get("start", 0)) if n + 1 < len(plan) else duration - 0.1
                 for i, c in enumerate(plan):
                     a, b = max(0.3, float(c.get("start", 0))), min(duration - 0.1, float(c.get("end", 0)))
                     if b - a < 1.5:
@@ -112,7 +123,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             cy = max(0, (H - ch) // 2)
             chain = []
             if split:
-                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{TOP},setsar=1[top]")
+                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{TOP},setsar=1[spk]")
+                chain.append(_punch("spk", "top", OW, TOP))
                 chain.append(f"color=c=0x0b0f1a:s={OW}x{BOT}:r={FPS}[panel]")
                 prev = "panel"
                 for k, (png, a, b) in enumerate(card_files):
@@ -122,7 +134,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                     prev = f"p{k}"
                 chain.append(f"[top][{prev}]vstack=inputs=2:shortest=1[v1]")
             else:
-                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{OH},setsar=1[v1]")
+                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{OH},setsar=1[spk]")
+                chain.append(_punch("spk", "v1", OW, OH))
             cur = "v1"
 
             # ---- hook banner (first 3.5 s)

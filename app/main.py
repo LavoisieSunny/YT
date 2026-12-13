@@ -604,14 +604,15 @@ def api_match_trending_style(req: MatchTrendingStyleRequest):
     if gem_key and items:
         try:
             import requests as _req
-            gmodel = s.get("gemini_model") or "gemini-2.5-flash"
+            gmodel = s.get("gemini_model") or "gemini-3.8-flash"
             prompt = (
                 f"You are a worship music producer. Based on these trending YouTube songs for '{q}':\n{titles_blob}\n\n"
                 "Pick the best matching mastering preset from ONLY: cathedral_worship, cinematic_hans_zimmer, acoustic_devotional, gospel_soul.\n"
                 'Reply ONLY with JSON: {"preset_id":"...","add_choir":true,"summary":"max 140 chars explaining the trending sound/beat","video_prompt":"short scenic worship visual description max 120 chars"}'
             )
             r = _req.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={gem_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent",
+                headers={"x-goog-api-key": gem_key},
                 timeout=15,
                 json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}},
             )
@@ -749,7 +750,7 @@ def api_prompt_to_video(req: PromptToVideoRequest):
     if gem_key:
         try:
             import requests as _req
-            gmodel = s.get("gemini_model") or "gemini-2.5-flash"
+            gmodel = s.get("gemini_model") or "gemini-3.8-flash"
             lang_name = "Hindi (Devanagari or simple Hinglish)" if req.voice_lang == "hi" else "English"
             plan_prompt = (
                 f"Create a {n_scenes}-scene short video storyboard for this user request:\n\"{user_prompt}\"\n\n"
@@ -758,7 +759,8 @@ def api_prompt_to_video(req: PromptToVideoRequest):
                 'Reply ONLY with JSON: {"scenes":["..."],"narration":["..."]}'
             )
             r = _req.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent?key={gem_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent",
+                headers={"x-goog-api-key": gem_key},
                 timeout=20,
                 json={"contents": [{"parts": [{"text": plan_prompt}]}],
                       "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}},
@@ -1137,7 +1139,7 @@ def api_clipper_caps():
     s = get_settings()
     gem_key = bool((s.get("gemini_api_key") or "").strip())
     ant_key = bool((s.get("anthropic_api_key") or "").strip())
-    active_model = s.get("gemini_model" if gem_key else "whisper_model", "gemini-2.5-flash")
+    active_model = s.get("gemini_model" if gem_key else "whisper_model", "gemini-3.8-flash")
     return {"whisper": whisper_available(), "claude": ant_key, "gemini": gem_key,
             "ai_active": gem_key or ant_key, "model": active_model}
 

@@ -13,8 +13,8 @@ from app.metadata.generator import LIMITS, _fit, clean_tag, generate
 
 ANTHROPIC_MODEL = "claude-haiku-4-5"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
-GEMINI_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+GEMINI_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 NICHE_BRIEF = {
     "worship": "Christian worship / devotional content. Warm, reverent, hopeful. Never clickbait about God; no fake miracles.",
@@ -63,7 +63,7 @@ def _call_gemini(key: str, model: str, prompt: str) -> Optional[Dict]:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
     }
-    r = requests.post(url, timeout=30, json=payload)
+    r = requests.post(url, timeout=30, headers={"x-goog-api-key": key}, json=payload)
     r.raise_for_status()
     data = r.json()
     cands = data.get("candidates", [])

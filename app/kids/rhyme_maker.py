@@ -53,7 +53,7 @@ def write_lyrics(topic: str, lang: str, n: int) -> list:
         r.raise_for_status()
         text = "".join(b.get("text", "") for b in r.json()["content"])
     else:
-        model = get_settings().get("gemini_model") or "gemini-2.5-flash"
+        model = get_settings().get("gemini_model") or "gemini-3.8-flash"
         r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", timeout=60,
                           headers={"x-goog-api-key": key}, json={"contents": [{"parts": [{"text": prompt}]}]})
         r.raise_for_status()
