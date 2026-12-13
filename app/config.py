@@ -51,7 +51,8 @@ except Exception:
 CACHE_DIR = DATA_DIR / "cache"
 HISTORY_FILE = DATA_DIR / "download_history.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
-DOTENV_FILE = BUNDLE_DIR / ".env"
+_exe_env = (Path(sys.executable).resolve().parent / ".env") if FROZEN else (BUNDLE_DIR / ".env")
+DOTENV_FILE = _exe_env if _exe_env.exists() else (BUNDLE_DIR / ".env")
 
 _io_lock = threading.RLock()
 

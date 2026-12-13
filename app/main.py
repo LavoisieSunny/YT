@@ -320,7 +320,7 @@ _MEDIA_EXT = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", 
 
 
 def _allowed_roots() -> List[Path]:
-    return [Path.home().resolve(), BASE_DIR.resolve(), get_download_dir().resolve()]
+    return [Path.home().resolve(), BASE_DIR.resolve(), BUNDLE_DIR.resolve(), get_download_dir().resolve()]
 
 
 def _safe_media_path(raw: str) -> Path:
@@ -912,7 +912,7 @@ def api_video_pro_edit(req: ProVideoEditRequest):
 
 @app.get("/api/worship/verses")
 def api_worship_verses():
-    vf = BASE_DIR / "app" / "data" / "verses.json"
+    vf = BUNDLE_DIR / "app" / "data" / "verses.json"
     if not vf.exists():
         return {}
     try:

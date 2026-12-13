@@ -23,6 +23,8 @@ def ensure_seed(path: Path):
 def build_executable():
     sep = ";" if sys.platform == "win32" else ":"
     static_dir = ROOT_DIR / "app" / "static"
+    assets_dir = ROOT_DIR / "app" / "assets"
+    data_dir = ROOT_DIR / "app" / "data"
     bin_dir = ROOT_DIR / "bin"          # put ffmpeg.exe + ffprobe.exe here to ship them inside the app
     seed = ROOT_DIR / "yt_dlp_base.zip"
     ensure_seed(seed)
@@ -36,9 +38,15 @@ def build_executable():
         "--hidden-import=cv2", "--collect-data=cv2",          # face model (haarcascade xml) must be bundled
         "--hidden-import=win32com.client",
         "--hidden-import=PIL", "--hidden-import=PIL.ImageFont",           # diagram cards
+        "--hidden-import=numpy", "--hidden-import=gtts", "--hidden-import=edge_tts", "--hidden-import=gradio_client",
+        "--collect-all=docx",                                          # python-docx XML templates
         "--collect-all=faster_whisper", "--collect-all=ctranslate2",     # local transcription (adds ~150-250 MB to the build)
         *[f"--hidden-import={m}" for m in YTDLP_NEEDS],
     ]
+    if assets_dir.exists():
+        cmd.append(f"--add-data={assets_dir}{sep}app/assets")
+    if data_dir.exists():
+        cmd.append(f"--add-data={data_dir}{sep}app/data")
     if bin_dir.exists():
         cmd.append(f"--add-binary={bin_dir}{sep}bin")
     else:
