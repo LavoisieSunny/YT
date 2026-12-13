@@ -10,3 +10,6 @@ build/
 __pycache__/
 yt_dlp_base.zip
 .env
+app/assets/b_rolls/
+app/assets/styles_16x9/
+app/assets/styles_9x16/

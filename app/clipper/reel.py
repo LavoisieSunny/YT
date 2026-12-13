@@ -189,10 +189,22 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             args += ["-filter_complex", ";".join(chain), "-map", final_map, "-map", "0:a:0?", "-t", f"{duration:.2f}",
                      "-c:v", "libx264", "-preset", "ultrafast" if draft else "veryfast", "-crf", "30" if draft else "20",
                      "-pix_fmt", "yuv420p", "-r", str(FPS), *audio, "-movflags", "+faststart", "-threads", str(ffmpeg_threads()), str(out_path.resolve())]
-            with jobs.span(30, 100):
+            with jobs.span(30, 95):
                 run_ffmpeg(args, what="Reel render", cwd=temp, expected=duration)
             if not out_path.exists() or out_path.stat().st_size == 0:
                 raise RuntimeError("Render failed: output was not created.")
+            if split and card_files and info.get("has_audio") and not draft:
+                try:
+                    from app.video_studio.pro_editor import mix_sfx_at_timestamps, SFX_DIR
+                    sfx_file = SFX_DIR / "c01_transitions__01_silk_air_whoosh_fast.wav"
+                    if sfx_file.exists():
+                        sfx_tmp = temp / f"reel_sfx_{stamp}.mp4"
+                        made.append(sfx_tmp)
+                        mix_sfx_at_timestamps(str(out_path), [a for _, a, _ in card_files], sfx_tmp, str(sfx_file), sfx_gain=0.16)
+                        if sfx_tmp.exists() and sfx_tmp.stat().st_size > 10000:
+                            sfx_tmp.replace(out_path)
+                except Exception as e:
+                    logger.warning("Reel SFX mix skipped: %s", e)
             return {"path": str(out_path.resolve()), "layout": used_layout, "captions": cap_kind, "cards": len(card_files), "duration": duration}
         finally:
             safe_unlink(*made, *src_tmp)

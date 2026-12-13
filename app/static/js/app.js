@@ -973,6 +973,103 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Pro Talking-Head & B-Roll Editor (Assets Kit)
+  const proEditVideoInput = document.getElementById('proEditVideoInput');
+  const proEditAudioInput = document.getElementById('proEditAudioInput');
+  const btnBrowseProVideo = document.getElementById('btnBrowseProVideo');
+  const btnBrowseProAudio = document.getElementById('btnBrowseProAudio');
+  const proEditBgSelect = document.getElementById('proEditBgSelect');
+  const proEditPipSide = document.getElementById('proEditPipSide');
+  const chkProCutSilences = document.getElementById('chkProCutSilences');
+  const chkProAddSfx = document.getElementById('chkProAddSfx');
+  const btnRunProEdit = document.getElementById('btnRunProEdit');
+  const proEditStatus = document.getElementById('proEditStatus');
+
+  if (btnBrowseProVideo && proEditVideoInput) {
+    btnBrowseProVideo.addEventListener('click', () => window.browse('video', proEditVideoInput));
+  }
+  if (btnBrowseProAudio && proEditAudioInput) {
+    btnBrowseProAudio.addEventListener('click', () => window.browse('audio', proEditAudioInput));
+  }
+  if (proEditBgSelect) {
+    fetch('/api/assets/library')
+      .then(r => r.ok ? r.json() : null)
+      .then(lib => {
+        if (!lib) return;
+        (lib.b_rolls || []).forEach(b => {
+          const opt = document.createElement('option');
+          opt.value = b.path;
+          opt.textContent = `B-Roll: ${b.name}`;
+          proEditBgSelect.appendChild(opt);
+        });
+        (lib.styles_16x9 || []).slice(0, 20).forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s.path;
+          opt.textContent = `Style 16:9: ${s.name}`;
+          proEditBgSelect.appendChild(opt);
+        });
+      })
+      .catch(() => {});
+  }
+  if (btnRunProEdit) {
+    btnRunProEdit.addEventListener('click', async () => {
+      const vp = (proEditVideoInput && proEditVideoInput.value.trim()) || '';
+      if (!vp) {
+        alert('Please select or paste a source camera video path.');
+        return;
+      }
+      btnRunProEdit.disabled = true;
+      btnRunProEdit.textContent = 'Processing Pro Edit...';
+      if (proEditStatus) proEditStatus.textContent = 'Submitting job...';
+      try {
+        const resp = await fetch('/api/video/pro-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            video_path: vp,
+            external_audio_path: (proEditAudioInput && proEditAudioInput.value.trim()) || '',
+            cut_silences: chkProCutSilences ? chkProCutSilences.checked : true,
+            pip_bg_path: proEditBgSelect ? proEditBgSelect.value : '',
+            pip_side: proEditPipSide ? proEditPipSide.value : 'LR',
+            add_sfx: chkProAddSfx ? chkProAddSfx.checked : true,
+            background: true,
+            channel: currentChannel()
+          })
+        });
+        const { job_id } = await resp.json();
+        if (!resp.ok || !job_id) throw new Error('Failed to start Pro Edit job');
+        for (;;) {
+          const jr = await fetch('/api/jobs/' + job_id);
+          const j = await jr.json();
+          if (proEditStatus) proEditStatus.textContent = j.message || `${Math.round(j.progress || 0)}%`;
+          if (j.status === 'done') {
+            const res = j.result;
+            activeRenderedVideoPath = res.filepath;
+            renderedVideoFilename.textContent = res.filename;
+            const renderedVideoPlayer = document.getElementById('renderedVideoPlayer');
+            if (renderedVideoPlayer && res.stream_url) {
+              renderedVideoPlayer.src = res.stream_url;
+              renderedVideoPlayer.load();
+            }
+            videoResultCard.style.display = 'block';
+            if (proEditStatus) proEditStatus.textContent = `✓ Done: ${res.filename} (${res.silences_removed || 0} silences trimmed)`;
+            break;
+          }
+          if (j.status === 'error' || j.status === 'cancelled') {
+            throw new Error(j.error || j.status);
+          }
+          await new Promise(r => setTimeout(r, 800));
+        }
+      } catch (e) {
+        if (proEditStatus) proEditStatus.textContent = 'Error: ' + e.message;
+        alert('Pro Edit error: ' + e.message);
+      } finally {
+        btnRunProEdit.disabled = false;
+        btnRunProEdit.textContent = '✨ Render Pro Edit (-14 LUFS)';
+      }
+    });
+  }
+
   btnGenerateSceneImg.addEventListener('click', async () => {
     const prompt = scenePromptInput.value.trim();
     if (!prompt) {

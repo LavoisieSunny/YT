@@ -479,6 +479,49 @@
         </div>
       </div>
 
+      <!-- Pro Talking-Head & B-Roll Editor (Sync Mic + Silence Cut + Circular PiP + Studio SFX) -->
+      <div class="studio-panel" style="margin-bottom: 18px;">
+        <div class="panel-header">
+          <h3>🎬 Pro Talking-Head &amp; B-Roll Editor (Sync Mic + Cut Silences + Circular PiP + SFX)</h3>
+          <span class="panel-tag">ASSETS KIT</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+          <div>
+            <label style="font-size: 11px; color: var(--text-secondary);">Source Camera Video Path</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="text" id="proEditVideoInput" placeholder="Paste video.mp4 path or Browse..." style="flex: 1;">
+              <button type="button" class="btn-secondary" id="btnBrowseProVideo">Browse</button>
+            </div>
+          </div>
+          <div>
+            <label style="font-size: 11px; color: var(--text-secondary);">External Clean Mic Audio (Optional FFT Sync)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="text" id="proEditAudioInput" placeholder="Optional audio.mp4 / .wav path..." style="flex: 1;">
+              <button type="button" class="btn-secondary" id="btnBrowseProAudio">Browse</button>
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <select id="proEditBgSelect" class="studio-select" style="flex: 1; min-width: 220px; padding: 8px 10px; font-size: 12px;">
+            <option value="">No Circular PiP (Keep Fullscreen Speaker)</option>
+          </select>
+          <select id="proEditPipSide" class="studio-select" style="padding: 8px 10px; font-size: 12px;">
+            <option value="LR">Circular PiP: Bottom-Right (LR)</option>
+            <option value="LL">Circular PiP: Bottom-Left (LL)</option>
+          </select>
+          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
+            <input type="checkbox" id="chkProCutSilences" checked><span>Cut Silences</span>
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
+            <input type="checkbox" id="chkProAddSfx" checked><span>Add Studio SFX</span>
+          </label>
+          <button type="button" class="btn-primary" id="btnRunProEdit" style="padding: 9px 16px;">
+            ✨ Render Pro Edit (-14 LUFS)
+          </button>
+        </div>
+        <div id="proEditStatus" style="margin-top: 8px; font-size: 12px; color: #38bdf8;"></div>
+      </div>
+
       <div class="studio-grid">
         <!-- Left: Scene Builder -->
         <div class="studio-panel">

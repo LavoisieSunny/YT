@@ -42,6 +42,9 @@ from app.video_studio.engine import (
     generate_kids_narrator_speech, generate_kids_scene_image, get_kids_styles, get_storage_stats,
     get_temp_dir, trim_media_file, build_synced_narration, mix_voice_music, repeat_video,
 )
+from app.video_studio.pro_editor import (
+    cut_silences, list_assets, mix_sfx_at_timestamps, render_circular_pip, sync_external_audio,
+)
 from app.worship.lyrics import parse_lrc, to_lrc, to_events, burn_lyrics
 from app.worship.loop import extend_audio, make_long_ambient_video
 from app.worship.sections import suggest_sections
@@ -146,6 +149,18 @@ class PromptToVideoRequest(BaseModel):
     burn_subtitles: bool = True
     audio_path: Optional[str] = None
     background: bool = False
+    channel: str = ""
+
+
+class ProVideoEditRequest(BaseModel):
+    video_path: str
+    external_audio_path: str = ""
+    cut_silences: bool = True
+    pip_bg_path: str = ""
+    pip_side: str = "LR"
+    add_sfx: bool = True
+    target_lufs: float = -14.0
+    background: bool = True
     channel: str = ""
 
 
@@ -831,6 +846,68 @@ def api_prompt_to_video(req: PromptToVideoRequest):
             safe_unlink(narration_mp3, *[Path(p) for p in img_paths])
 
     return {"job_id": jobs.submit(work, "Prompt to AI Video")} if req.background else work()
+
+
+@app.get("/api/assets/library")
+def api_assets_library():
+    return list_assets()
+
+
+@app.post("/api/video/pro-edit")
+def api_video_pro_edit(req: ProVideoEditRequest):
+    vid = _safe_media_path(req.video_path)
+    ext_aud = str(_safe_media_path(req.external_audio_path)) if req.external_audio_path.strip() else ""
+    pip_bg = str(_safe_media_path(req.pip_bg_path)) if req.pip_bg_path.strip() else ""
+    out_dir = get_download_dir(req.channel) / "Pro_Edits"
+    out_final = out_dir / f"{vid.stem}_pro_{int(time.time())}.mp4"
+
+    def work():
+        ensure_disk(out_dir, 4.0)
+        temp_dir = get_temp_dir(BASE_DIR)
+        stamp = int(time.time() * 1000)
+        tmps: List[Path] = []
+        cur = str(vid)
+        sil_count = 0
+        try:
+            if ext_aud:
+                jobs.message("Syncing external mic audio via FFT...")
+                s1 = temp_dir / f"pro_sync_{stamp}.mp4"
+                tmps.append(s1)
+                cur = sync_external_audio(cur, ext_aud, s1, temp_dir, req.target_lufs)
+            if req.cut_silences:
+                jobs.message("Detecting & cutting silences / retakes...")
+                s2 = temp_dir / f"pro_cut_{stamp}.mp4"
+                tmps.append(s2)
+                cur, sil_count = cut_silences(cur, s2)
+            if pip_bg:
+                jobs.message("Compositing Circular PiP over B-roll / Style...")
+                s3 = temp_dir / f"pro_pip_{stamp}.mp4"
+                tmps.append(s3)
+                cur = render_circular_pip(cur, pip_bg, s3, side=req.pip_side)
+            if req.add_sfx:
+                jobs.message("Mixing studio transition SFX...")
+                dur = probe_duration(cur)
+                sfx_ts = [t for t in (1.0, dur * 0.35, dur * 0.7) if t < dur - 0.5]
+                mix_sfx_at_timestamps(cur, sfx_ts, out_final)
+            else:
+                out_final.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cur, out_final)
+            _history("video", out_final.name, "Pro Video Editor",
+                     "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=600",
+                     "mp4_pro_edit", out_final, str(vid))
+            return {
+                "status": "success",
+                "filepath": str(out_final),
+                "filename": out_final.name,
+                "silences_removed": sil_count,
+                "stream_url": _stream_url(str(out_final)),
+            }
+        except Exception as e:
+            _fail(e)
+        finally:
+            safe_unlink(*tmps)
+
+    return {"job_id": jobs.submit(work, "Pro Video Edit")} if req.background else work()
 
 
 @app.get("/api/worship/verses")
