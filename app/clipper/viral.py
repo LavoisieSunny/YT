@@ -288,8 +288,7 @@ URL = "https://api.anthropic.com/v1/messages"
 
 
 def _llm_prompt(cands: List[Dict], niche_hint: str) -> str:
-    items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1600]}
-AFTER THE CLIP (not included): {c.get('after', '')[:250]}" for k, c in enumerate(cands))
+    items = "\n\n".join(f"[{k}] ({int(c['start'])}s-{int(c['end'])}s)\n{c['text'][:1600]}\nAFTER THE CLIP (not included): {c.get('after', '')[:250]}" for k, c in enumerate(cands))
     return f"""You are an expert short-form video editor (YouTube Shorts / Instagram Reels).
 Below are candidate segments cut from one long video{(' (' + niche_hint + ')') if niche_hint else ''}.
 Rate each for STANDALONE viral potential. Be VERY STRICT:
