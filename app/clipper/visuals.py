@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import requests
+
+from app.config import get_settings
 from PIL import Image, ImageDraw, ImageFont
 
 from app.clipper.viral import GENERIC, STOP, build_segments, MODEL, URL
@@ -122,6 +124,16 @@ def _check(draw, cx, cy, r, color):
 # ----------------------------------------------------------------------------- card renderers
 def render_card(card: Dict, out_path: Path) -> str:
     kind = card.get("kind", "keypoints")
+    if kind == "broll":                      # transparent headline that sits over the footage
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, H - 300, W, H), fill=(5, 8, 18, 190))
+        f, lines = fit_text(d, card.get("title", ""), pick_font_path(card.get("title", "")), W - 120, 2, 88, 48)
+        y = H - 150 - (len(lines) - 1) * f.size * 0.6
+        for ln in lines:
+            d.text((W // 2, y), ln, font=f, fill=(255, 255, 255), anchor="mm"); y += int(f.size * 1.2)
+        img.save(out_path)
+        return str(out_path)
     color = ACCENT.get(kind, ACCENT["keypoints"])
     alltext = " ".join([card.get("title", "")] + list(card.get("items", [])) + [card.get("caption", "")] +
                        [x for side in ("left", "right") for x in ([card.get(side, {}).get("label", "")] + list(card.get(side, {}).get("items", [])))])
@@ -300,63 +312,35 @@ def plan_cards_offline(words: Sequence[Word], clip_dur: float, max_cards: int = 
     return cards
 
 
-# ----------------------------------------------------------------------------- Claude planner (optional)
-def plan_cards_llm(api_key: str, words: Sequence[Word], clip_dur: float, max_cards: int = 5) -> Optional[List[Dict]]:
-    base = plan_cards_offline(words, clip_dur, max_cards)
-    if not api_key or not base:
-        return None
-    chunks = []
-    for k, c in enumerate(base):
-        seg = " ".join(w[2] for w in words if c["start"] - 0.6 <= w[0] <= c["end"] + 0.3)
-        chunks.append(f"[{k}] ({c['start']:.1f}s-{c['end']:.1f}s): {seg[:420]}")
-    prompt = ("You design the bottom-half visual panel of a vertical short video. For each timed chunk of speech below, create ONE info card "
-              "that explains the idea visually. If the speech is in Hindi or Hinglish, write ALL titles, items, and labels in crisp Hinglish (Roman script); otherwise use English. Texts must be very short and punchy.\n"
-              "Allowed kinds: keypoints (title + up to 3 items), steps (title + 2-4 items in order), compare (title + left/right each with label + up to 2 items), "
-              "stat (title = the number only, caption = what it means).\nLimits: title <= 30 chars, item <= 34 chars, label <= 22 chars, caption <= 60 chars. No emoji.\n\n"
-              + "\n".join(chunks) + '\n\nReply ONLY with JSON: {"cards":[{"id":0,"kind":"keypoints","title":"...","items":["..."]}]}')
+# ----------------------------------------------------------------------------- AI visual director
+def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_cards: int = 8) -> List[Dict]:
+    """Explanatory beats for the bottom panel. No AI -> [] (full screen), never a card that repeats the speech."""
+    if not api_key or not words:
+        return []
+    from app.clipper.viral import llm_json
+    stock = bool((get_settings().get("pexels_api_key") or "").strip())
+    speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
+    prompt = (f"Direct the bottom visual panel of a {clip_dur:.0f}s vertical video. Plan up to {max_cards} beats, a change every 3-6 s. "
+              "EXPLAIN or illustrate the idea; never repeat the spoken sentence. Kinds: "
+              + ("broll (real footage: 'query' = 2-4 concrete English words to film, 'title' = max 5 word headline; use for most beats), " if stock else "")
+              + "steps (title + 2-3 items), compare (left and right, each label + up to 2 items), stat (title = a number actually said, caption). "
+              "Never invent facts or numbers. Hindi/Hinglish speech: on-screen text in Hinglish. Items max 30 chars, no emoji. "
+              'JSON only: {"cards":[{"start":0,"kind":"steps","title":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
     try:
-        if api_key.startswith("sk-ant"):
-            r = requests.post(URL, timeout=40, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                              json={"model": MODEL, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]})
-            r.raise_for_status()
-            text = "".join(b.get("text", "") for b in r.json().get("content", []))
-        else:
-            from app.config import get_settings
-            gmodel = get_settings().get("gemini_model") or "gemini-3.8-flash"
-            gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent"
-            r = requests.post(gurl, timeout=40, headers={"x-goog-api-key": api_key}, json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
-            })
-            r.raise_for_status()
-            cands_resp = r.json().get("candidates", [])
-            text = cands_resp[0].get("content", {}).get("parts", [{}])[0].get("text", "") if cands_resp else ""
-        if not text:
-            return None
-        text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-        data = json.loads(text[text.index("{"): text.rindex("}") + 1])
-        out = []
-        for it in data.get("cards", []):
-            k = int(it["id"]); kind = it.get("kind")
-            if not (0 <= k < len(base)) or kind not in ACCENT:
-                continue
-            card = {"kind": kind, "title": strip_emoji(str(it.get("title", "")))[:34], "start": base[k]["start"], "end": base[k]["end"]}
-            if kind in ("keypoints", "steps"):
-                card["items"] = [strip_emoji(str(x))[:38] for x in it.get("items", [])][: (3 if kind == "keypoints" else 4)]
-                if not card["items"]:
-                    continue
-            elif kind == "compare":
-                for side in ("left", "right"):
-                    sd = it.get(side, {}) or {}
-                    card[side] = {"label": strip_emoji(str(sd.get("label", "")))[:26], "items": [strip_emoji(str(x))[:38] for x in sd.get("items", [])][:2]}
-            else:
-                card["caption"] = strip_emoji(str(it.get("caption", "")))[:64]
-            out.append(card)
-        return out or None
+        raw = sorted(llm_json(api_key, prompt, 60).get("cards", []), key=lambda x: float(x.get("start", 0)))[:max_cards]
     except Exception as e:
-        logger.warning("LLM card planning failed (%s) - using offline cards", e)
-        return None
-
-
-def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_cards: int = 5) -> List[Dict]:
-    return (plan_cards_llm(api_key, words, clip_dur, max_cards) if api_key else None) or plan_cards_offline(words, clip_dur, max_cards)
+        logger.warning("AI visual plan failed: %s", e)
+        return []
+    out: List[Dict] = []
+    for n, card in enumerate(raw):
+        if card.get("kind") not in ("broll", "steps", "compare", "stat"):
+            continue
+        a = max(0.3, float(card.get("start", 0)))
+        b = float(raw[n + 1].get("start", 0)) if n + 1 < len(raw) else clip_dur - 0.1
+        items = [strip_emoji(str(x))[:38] for x in card.get("items", [])][:3]
+        card.update(title=strip_emoji(str(card.get("title", "")))[:34], start=a, end=b)
+        parts = len(items) if card["kind"] == "steps" and items and (b - a) / len(items) >= 1.6 else 1
+        for k in range(parts):                      # steps appear one at a time
+            step = (b - a) / parts
+            out.append(dict(card, items=items[:k + 1] if parts > 1 else items, start=a + k * step, end=a + (k + 1) * step, cont=k > 0))
+    return out

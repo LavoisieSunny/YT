@@ -21,6 +21,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
+from app import jobs
+
 from app.utils.sync_tools import Word
 
 logger = logging.getLogger("clipper.viral")
@@ -178,7 +180,7 @@ def promo_hits(text: str) -> Tuple[int, int]:
 # ----------------------------------------------------------------------------- candidates
 def generate_candidates(segs: List[Dict], target: float, total_dur: float,
                         energy_at: Optional[Callable[[float, float], float]] = None) -> List[Dict]:
-    min_len, max_len = max(15.0, 0.6 * target), min(180.0, 1.45 * target)
+    min_len, max_len = min(12.0, target), min(180.0, target)
     # pre-compute per-segment promo flags so a whole region around a disclaimer is excluded
     bad = []
     for i, s in enumerate(segs):
@@ -213,7 +215,6 @@ def generate_candidates(segs: List[Dict], target: float, total_dur: float,
             fo = focus_score(toks)
             raw = 0.34 * h + 0.20 * c + 0.22 * v + 0.14 * f + 0.10 * fo
             raw *= 0.45 + 0.55 * min(1.0, v / 0.30)                # no insight / story / numbers = never a "strong" clip
-            raw *= 1.0 - 0.15 * min(1.0, abs(dur - target) / target)   # mild preference for the requested length
             if weak >= 1:
                 raw *= 0.85
             if first["start"] < 45:
@@ -320,7 +321,7 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
             from app.config import get_settings
             gmodel = get_settings().get("gemini_model") or "gemini-3.8-flash"
             gurl = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent"
-            r = requests.post(gurl, timeout=timeout, headers={"x-goog-api-key": api_key}, json={
+            r = requests.post(gurl, headers={"x-goog-api-key": api_key}, timeout=timeout, json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}
             })
@@ -345,30 +346,82 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
 
 
 # ----------------------------------------------------------------------------- main entry
+def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
+    if api_key.startswith("sk-ant"):
+        r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                          json={"model": MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]})
+        r.raise_for_status()
+        text = "".join(b.get("text", "") for b in r.json()["content"])
+    else:
+        from app.config import get_settings
+        model = get_settings().get("gemini_model") or "gemini-3.8-flash"
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                          headers={"x-goog-api-key": api_key}, timeout=timeout,
+                          json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}})
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(text[text.index("{"): text.rindex("}") + 1])
+
+
+def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str = "") -> List[Dict]:
+    """The AI reads the WHOLE transcript and picks complete moments, each no longer than max_len."""
+    lines = [f"{i}|{s['start']:.0f}-{s['end']:.0f}s|{s['text']}" for i, s in enumerate(segs)]
+    chunks, cur, size = [], [], 0
+    for line in lines:
+        cur.append(line); size += len(line)
+        if size > 40000:
+            chunks.append(cur); cur, size = cur[-15:], sum(map(len, cur[-15:]))
+    chunks.append(cur)
+    out: List[Dict] = []
+    for n, chunk in enumerate(chunks):
+        jobs.message(f"AI is reading the video ({n + 1}/{len(chunks)})")
+        prompt = (f"You are a ruthless short-video editor{' for ' + niche if niche else ''}. Transcript lines are 'id|seconds|text'. "
+                  f"Find up to {want} moments that a stranger would watch to the end. Each must be AT MOST {max_len:.0f} seconds "
+                  "(shorter is better), open on a surprising claim, conflict, confession or sharp question, and INCLUDE its answer or punchline. "
+                  "Reject greetings, sponsors, generic advice, setup without payoff. Return fewer, or none, rather than filler. "
+                  "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
+                  'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
+                  + "\n".join(chunk))
+        for it in llm_json(api_key, prompt).get("clips", []):
+            i, j = int(it["start_id"]), int(it["end_id"])
+            if not 0 <= i <= j < len(segs):
+                continue
+            start, end = segs[i]["start"], segs[j]["end"]
+            if end - start > max_len or end - start < min(10.0, max_len):
+                continue                       # never cut a moment in half to make it fit
+            h, p, e, s = (max(0, min(10, float(it.get(k, 0)))) for k in ("hook", "payoff", "emotion", "standalone"))
+            rating = int(round(10 * (0.35 * h + 0.35 * p + 0.15 * e + 0.15 * s)))
+            if min(h, p, s) < 6:
+                rating = min(rating, 55)
+            win = segs[i:j + 1]
+            out.append({"start": start, "end": end, "duration": end - start, "text": " ".join(x["text"] for x in win),
+                        "words": [w for x in win for w in x["words"]], "raw": rating, "rating": max(20, min(99, rating)),
+                        "hook": h / 10, "value": p / 10, "flow": e / 10, "clarity": s / 10, "focus": s / 10,
+                        "i": i, "j": j, "hook_title": str(it.get("title", ""))[:70], "reason": "Why: " + str(it.get("reason", ""))[:160]})
+    return out
+
+
 def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, total_dur: float,
                  energy_at: Optional[Callable[[float, float], float]] = None,
                  api_key: str = "", niche_hint: str = "") -> Dict:
     segs = build_segments(words)
+    note = "No AI key set: these are keyword guesses, not judged for interest."
+    if api_key:
+        try:
+            found = pick_top(scout(api_key, segs, float(clip_duration), max(max_clips * 2, 6), niche_hint), max_clips)
+            if found:
+                return {"clips": found, "engine": "claude" if api_key.startswith("sk-ant") else "gemini", "note": ""}
+            return {"clips": [], "engine": "ai", "note": "The AI found no moment good enough within this length. Try a longer limit."}
+        except Exception as e:
+            logger.warning("AI selection failed: %s", e)
+            note = f"AI failed ({str(e)[:120]}). These are keyword guesses, not judged for interest."
     cands = generate_candidates(segs, float(clip_duration), total_dur, energy_at)
     if not cands:
         return {"clips": [], "engine": "offline", "note": "No clean standalone moment found (all candidates looked like intro/promo or were too short)."}
-    pool = pick_top(cands, max(max_clips * 2, 8))
-    for c in pool[:12]:
-        c["after"] = " ".join(s["text"] for s in segs[c["j"] + 1:c["j"] + 4])
-    llm = llm_rerank(api_key, pool[:12], niche_hint) if api_key else None
     results = []
-    for k, c in enumerate(pool):
-        rating = int(round(100 * min(0.98, max(0.0, c["raw"]) * 1.08)))
-        title, reason = hook_title_offline(c["text"]), reason_for(c)
-        if llm and k in llm:
-            rating = llm[k]["score"] if llm[k]["payoff"] else min(llm[k]["score"], 55)
-            title = llm[k]["hook_title"] or title
-            reason = ("Why: " + llm[k]["reason"]) if llm[k]["reason"] else reason
-        if llm and k not in llm:
-            rating = min(rating, 69)
-        c.update(rating=max(20, min(99, rating)), hook_title=title, reason=reason)
+    for c in pick_top(cands, max(max_clips * 2, 8)):
+        rating = min(65, int(round(100 * max(0.0, c["raw"]))))       # keywords alone can never be a "Top Pick"
+        c.update(rating=max(20, rating), hook_title=hook_title_offline(c["text"]), reason="Not AI-checked. " + reason_for(c))
         results.append(c)
     results.sort(key=lambda x: x["rating"], reverse=True)
-    final = pick_top([dict(r, raw=r["rating"]) for r in results], max_clips)
-    eng = ("claude" if api_key.startswith("sk-ant") else "gemini") if llm else "offline"
-    return {"clips": final, "engine": eng, "note": ""}
+    return {"clips": results[:max_clips], "engine": "offline", "note": note}

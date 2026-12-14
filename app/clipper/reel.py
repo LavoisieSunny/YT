@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from app import jobs
+from app.clipper.broll import fetch_broll
 from app.clipper.engine import _SUB_STYLES, _cues_from_words, _transcribe_words, detect_active_speaker_crop, get_temp_dir
 from app.clipper.source import get_clip_source
 from app.clipper.transcript import devanagari_to_hinglish
@@ -89,6 +90,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             used_layout = layout
             card_files: List[Tuple[Path, float, float]] = []
             broll_file: Optional[Path] = None
+            footage: Dict[int, Path] = {}
+            fade_in: List[bool] = []
             if layout == "broll_pip":
                 from app.video_studio.pro_editor import BROLL_DIR
                 brolls = sorted(p for p in BROLL_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".mp4", ".mov")) if BROLL_DIR.exists() else []
@@ -107,7 +110,14 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                     if b - a < 1.5:
                         continue
                     png = temp / f"card_{stamp}_{i}.png"
+                    if c.get("kind") == "broll":
+                        clip = fetch_broll(c.get("query", ""), temp / f"broll_{stamp}_{i}.mp4")
+                        if clip:
+                            footage[len(card_files)] = clip; made.append(clip)
+                        else:
+                            c = dict(c, kind="stat", caption="")
                     render_card(c, png); made.append(png)
+                    fade_in.append(not c.get("cont"))
                     card_files.append((png, a, b))
                 if not card_files:
                     used_layout = "speaker_full"
@@ -137,8 +147,14 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 chain.append(f"color=c=0x0b0f1a:s={OW}x{BOT}:r={FPS}[panel]")
                 prev = "panel"
                 for k, (png, a, b) in enumerate(card_files):
-                    chain.append(f"[{k + 1}:v]format=rgba,scale={OW}:{BOT},fade=t=in:st=0:d=0.3:alpha=1,"
-                                 f"fade=t=out:st={max(0.1, b - a - 0.3):.2f}:d=0.3:alpha=1,setpts=PTS+{a:.2f}/TB[c{k}]")
+                    if k in footage:
+                        n_in = 1 + len(card_files) + list(footage).index(k)
+                        chain.append(f"[{n_in}:v]scale={OW}:{BOT}:force_original_aspect_ratio=increase,crop={OW}:{BOT},fps={FPS},"
+                                     f"setsar=1,setpts=PTS+{a:.2f}/TB[b{k}]")
+                        chain.append(f"[{prev}][b{k}]overlay=0:0:eof_action=pass:enable='between(t,{a:.2f},{b:.2f})'[pb{k}]")
+                        prev = f"pb{k}"
+                    fade = "fade=t=in:st=0:d=0.3:alpha=1," if fade_in[k] else ""
+                    chain.append(f"[{k + 1}:v]format=rgba,scale={OW}:{BOT},{fade}setpts=PTS+{a:.2f}/TB[c{k}]")
                     chain.append(f"[{prev}][c{k}]overlay=0:0:eof_action=pass[p{k}]")
                     prev = f"p{k}"
                 chain.append(f"[top][{prev}]vstack=inputs=2:shortest=1[v1]")
@@ -208,6 +224,9 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 args += ["-stream_loop", "-1", "-i", str(broll_file.resolve())]
             for png, a, b in card_files:
                 args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.2f}", "-i", str(png.resolve())]
+            for n_card, clip in footage.items():
+                length = card_files[n_card][2] - card_files[n_card][1]
+                args += ["-stream_loop", "-1", "-t", f"{length:.2f}", "-i", str(clip.resolve())]
             args += ["-filter_complex", ";".join(chain), "-map", final_map, "-map", "0:a:0?", "-t", f"{duration:.2f}",
                      "-c:v", "libx264", "-preset", "ultrafast" if draft else "veryfast", "-crf", "30" if draft else "20",
                      "-pix_fmt", "yuv420p", "-r", str(FPS), *audio, "-movflags", "+faststart", "-threads", str(ffmpeg_threads()), str(out_path.resolve())]

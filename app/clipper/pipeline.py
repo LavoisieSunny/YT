@@ -159,7 +159,7 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
 
     for i, c in enumerate(keep):
         rel = [(w[0] - c["start"], w[1] - c["start"], w[2]) for w in c["words"]]
-        cards = plan_cards_offline(rel, c["duration"])
+        cards = []   # planned by the AI at render time
         kit = kits[i]
         tier, badge = tier_for(c["rating"])
         pct = lambda x: int(round(100 * max(0.0, min(1.0, x))))

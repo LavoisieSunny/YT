@@ -68,6 +68,7 @@ _SETTINGS_SCHEMA = {
     "whisper_model": (str, "base"),     # tiny / base / small  (base int8 ~ 300 MB RAM)
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
+    "pexels_api_key": (str, ""),
     "gemini_api_key": (str, ""),
     "gemini_model": (str, "gemini-3.8-flash"),
     "anthropic_api_key": (str, ""),
