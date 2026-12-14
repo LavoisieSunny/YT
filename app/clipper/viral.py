@@ -352,15 +352,34 @@ def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
                           json={"model": MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]})
         r.raise_for_status()
         text = "".join(b.get("text", "") for b in r.json()["content"])
-    else:
-        from app.config import get_settings
-        model = get_settings().get("gemini_model") or "gemini-3.8-flash"
-        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                          headers={"x-goog-api-key": api_key}, timeout=timeout,
-                          json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}})
-        r.raise_for_status()
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text[text.index("{"): text.rindex("}") + 1])
+        return json.loads(text[text.index("{"): text.rindex("}") + 1])
+
+    from app.config import get_settings
+    primary = get_settings().get("gemini_model") or "gemini-3.8-flash"
+    candidates = []
+    for m in (primary, "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"):
+        if m and m not in candidates:
+            candidates.append(m)
+    last_err: Optional[Exception] = None
+    per_try = min(timeout, 45)
+    for idx, model in enumerate(candidates):
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": api_key}, timeout=per_try if idx == 0 and len(candidates) > 1 else timeout,
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
+            )
+            if r.status_code in (404, 429, 500, 502, 503, 504):
+                last_err = requests.HTTPError(f"{r.status_code} for {model}: {r.text[:160]}", response=r)
+                logger.warning("Gemini model %s returned %s, trying fallback...", model, r.status_code)
+                continue
+            r.raise_for_status()
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text[text.index("{"): text.rindex("}") + 1])
+        except Exception as e:
+            last_err = e
+            logger.warning("Gemini model %s failed (%s), trying fallback...", model, e)
+    raise last_err or RuntimeError("All Gemini models failed")
 
 
 def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str = "") -> List[Dict]:
@@ -369,10 +388,11 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
     chunks, cur, size = [], [], 0
     for line in lines:
         cur.append(line); size += len(line)
-        if size > 40000:
+        if size > 25000:
             chunks.append(cur); cur, size = cur[-15:], sum(map(len, cur[-15:]))
     chunks.append(cur)
     out: List[Dict] = []
+    last_err: Optional[Exception] = None
     for n, chunk in enumerate(chunks):
         jobs.message(f"AI is reading the video ({n + 1}/{len(chunks)})")
         prompt = (f"You are a ruthless short-video editor{' for ' + niche if niche else ''}. Transcript lines are 'id|seconds|text'. "
@@ -382,7 +402,13 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
                   "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
                   'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
                   + "\n".join(chunk))
-        for it in llm_json(api_key, prompt).get("clips", []):
+        try:
+            items = llm_json(api_key, prompt).get("clips", [])
+        except Exception as e:
+            last_err = e
+            logger.warning("Scout chunk %d/%d failed: %s", n + 1, len(chunks), e)
+            continue
+        for it in items:
             i, j = int(it["start_id"]), int(it["end_id"])
             if not 0 <= i <= j < len(segs):
                 continue
@@ -398,6 +424,8 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
                         "words": [w for x in win for w in x["words"]], "raw": rating, "rating": max(20, min(99, rating)),
                         "hook": h / 10, "value": p / 10, "flow": e / 10, "clarity": s / 10, "focus": s / 10,
                         "i": i, "j": j, "hook_title": str(it.get("title", ""))[:70], "reason": "Why: " + str(it.get("reason", ""))[:160]})
+    if not out and last_err is not None:
+        raise last_err
     return out
 
 

@@ -66,6 +66,7 @@
     const box = $('cpCaps'); clear(box);
     try {
       const c = await api('/api/clipper/capabilities');
+      clear(box);
       box.append(
         h('span', { class: 'cp-pill ok', text: 'YouTube captions: used automatically' }),
         c.whisper ? h('span', { class: 'cp-pill ok', text: 'Local transcription ready (whisper)' })
