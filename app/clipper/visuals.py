@@ -318,8 +318,11 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
     if not api_key or not words:
         return []
     from app.clipper.viral import llm_json
-    stock = bool((get_settings().get("pexels_api_key") or "").strip())
+    if not (get_settings().get("pexels_api_key") or "").strip():
+        return []                  # text boxes alone are dull: full-screen speaker is better
+    stock = True
     speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
+    spoken = " ".join(t for _, _, t in words)
     prompt = (f"Direct the bottom visual panel of a {clip_dur:.0f}s vertical video. Plan up to {max_cards} beats, a change every 3-6 s. "
               "EXPLAIN or illustrate the idea; never repeat the spoken sentence. Kinds: "
               + ("broll (real footage: 'query' = 2-4 concrete English words to film, 'title' = max 5 word headline; use for most beats), " if stock else "")
@@ -337,6 +340,10 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
             continue
         a = max(0.3, float(card.get("start", 0)))
         b = float(raw[n + 1].get("start", 0)) if n + 1 < len(raw) else clip_dur - 0.1
+        if card["kind"] == "stat":             # no invented numbers: every digit must have been spoken
+            digits = re.findall(r"\d+", str(card.get("title", "")))
+            if not digits or any(d not in re.findall(r"\d+", spoken) for d in digits):
+                continue
         items = [strip_emoji(str(x))[:38] for x in card.get("items", [])][:3]
         card.update(title=strip_emoji(str(card.get("title", "")))[:34], start=a, end=b)
         parts = len(items) if card["kind"] == "steps" and items and (b - a) / len(items) >= 1.6 else 1

@@ -85,6 +85,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             if _has_devanagari(hook_title):
                 hook_title = devanagari_to_hinglish(hook_title)
             hindi = False
+            words = [(a, b, t.replace(">>", "").strip()) for a, b, t in words if t.replace(">>", "").strip()]
 
             # ---- visual cards & B-roll PiP
             used_layout = layout
@@ -121,7 +122,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                     card_files.append((png, a, b))
                 if not card_files:
                     used_layout = "speaker_full"
-                    notes.append("No diagram cards could be built for this clip (not enough speech) - used the full-screen speaker layout.")
+                    notes.append("No footage panel for this clip (needs an AI key and a Pexels key) - used the full-screen speaker layout.")
             else:
                 used_layout = "speaker_full"
             split = used_layout == "visual_split"
@@ -178,8 +179,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             hook_txt = None
             hook = strip_emoji(hook_title or "")
             if burn_hook and hook:
-                hook_txt = write_text_file("\n".join(wrap_text(hook, 24 if not hindi else 20)[:3]), temp); made.append(hook_txt)
-                fs = int((50 if split else 56) * OW / 1080)
+                hook_txt = write_text_file("\n".join(wrap_text(hook, 22)[:3]), temp); made.append(hook_txt)
+                fs = int((64 if split else 72) * OW / 1080)
                 y = int((70 if split else 260) * OH / 1920)
                 chain.append(f"[{cur}]drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(hook_txt)}':reload=0:expansion=none:"
                              f"fontsize={fs}:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw={int(16 * OW / 1080)}:line_spacing=8:"

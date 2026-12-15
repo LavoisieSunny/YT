@@ -384,7 +384,7 @@ def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
 
 def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str = "") -> List[Dict]:
     """The AI reads the WHOLE transcript and picks complete moments, each no longer than max_len."""
-    lines = [f"{i}|{s['start']:.0f}-{s['end']:.0f}s|{s['text']}" for i, s in enumerate(segs)]
+    lines = [f"{i}|{s['start']:.0f}-{s['end']:.0f}s|{s['text'].replace('>>', '').strip()}" for i, s in enumerate(segs)]
     chunks, cur, size = [], [], 0
     for line in lines:
         cur.append(line); size += len(line)
@@ -398,7 +398,8 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
         prompt = (f"You are a ruthless short-video editor{' for ' + niche if niche else ''}. Transcript lines are 'id|seconds|text'. "
                   f"Find up to {want} moments that a stranger would watch to the end. Each must be AT MOST {max_len:.0f} seconds "
                   "(shorter is better), open on a surprising claim, conflict, confession or sharp question, and INCLUDE its answer or punchline. "
-                  "Reject greetings, sponsors, generic advice, setup without payoff. Return fewer, or none, rather than filler. "
+                  "start_id must be the line where the HOOK is SPOKEN (never a host lead-in or half a sentence); end_id must be the line that completes the payoff. "
+                  "Reject greetings, sponsors, generic advice, setup without payoff, and one idea repeated in different words. Return fewer, or none, rather than filler. "
                   "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
                   'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
                   + "\n".join(chunk))
@@ -429,6 +430,24 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
     return out
 
 
+def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
+    """Second opinion: compare the shortlisted moments against EACH OTHER and throw out the weak ones."""
+    body = "\n\n".join(f"[{k}] {c['duration']:.0f}s\n{c['text'][:1500]}" for k, c in enumerate(cands))
+    prompt = ("These are shortlisted clips from one podcast. You are a viewer with your thumb ready to swipe. Compare them with each other. "
+              "REJECT a clip that repeats one idea in different words, rambles with filler, takes more than 3 seconds to get interesting, "
+              "needs earlier context, or has no concrete story, surprising fact, real disagreement or emotional turn. A dramatic topic alone "
+              "is not enough. Rank only the survivors, best first; returning none is fine. 'title' must say exactly what the speaker claims, "
+              "never the opposite or more than was said; Hinglish if the speech is Hindi. 'score' 0-99, above 85 only for exceptional. "
+              'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + body)
+    out: List[Dict] = []
+    for it in llm_json(api_key, prompt).get("ranked", []):
+        k, score = int(it["id"]), max(0, min(99, int(it.get("score", 0))))
+        if 0 <= k < len(cands) and score >= 60:
+            out.append(dict(cands[k], rating=score, raw=score, hook_title=str(it.get("title", ""))[:70],
+                            reason="Why: " + str(it.get("reason", ""))[:160]))
+    return sorted(out, key=lambda c: c["rating"], reverse=True)[:keep]
+
+
 def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, total_dur: float,
                  energy_at: Optional[Callable[[float, float], float]] = None,
                  api_key: str = "", niche_hint: str = "") -> Dict:
@@ -436,7 +455,8 @@ def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, tota
     note = "No AI key set: these are keyword guesses, not judged for interest."
     if api_key:
         try:
-            found = pick_top(scout(api_key, segs, float(clip_duration), max(max_clips * 2, 6), niche_hint), max_clips)
+            found = pick_top(scout(api_key, segs, float(clip_duration), max(max_clips * 3, 12), niche_hint), 14)
+            found = judge(api_key, found, max_clips) if found else []
             if found:
                 return {"clips": found, "engine": "claude" if api_key.startswith("sk-ant") else "gemini", "note": ""}
             return {"clips": [], "engine": "ai", "note": "The AI found no moment good enough within this length. Try a longer limit."}
