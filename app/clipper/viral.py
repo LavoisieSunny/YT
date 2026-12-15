@@ -365,11 +365,11 @@ def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
 
     primary = get_settings().get("gemini_model") or "gemini-3.8-flash"
     candidates = []
-    for m in (primary, "gemini-3.5-flash-lite", "gemini-3.8-flash"):
+    for m in (primary, "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash"):
         if m and m not in candidates:
             candidates.append(m)
     last_err: Optional[Exception] = None
-    per_try = min(timeout, 45)
+    per_try = min(timeout, 40)
     for idx, model in enumerate(candidates):
         try:
             r = requests.post(
