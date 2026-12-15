@@ -2028,6 +2028,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const radarApiKeyInput = document.getElementById('radarApiKeyInput');
   const btnSaveRadarApiKey = document.getElementById('btnSaveRadarApiKey');
   const geminiKeyInput = document.getElementById('geminiKeyInput');
+  const pexelsKeyInput = document.getElementById('pexelsKeyInput');
   const geminiModelSelect = document.getElementById('geminiModelSelect');
   const anthropicKeyInput = document.getElementById('anthropicKeyInput');
   const igLimitInput = document.getElementById('igLimitInput');
@@ -2055,6 +2056,10 @@ document.addEventListener('DOMContentLoaded', () => {
             geminiKeyInput.placeholder = "Saved ✓ (enter new to update)";
             geminiKeyInput.value = "";
           }
+        }
+        if (pexelsKeyInput && s.pexels_api_key_set) {
+          pexelsKeyInput.placeholder = "Saved ✓ (enter new to update)";
+          pexelsKeyInput.value = "";
         }
         if (geminiModelSelect && s.gemini_model) {
           geminiModelSelect.value = s.gemini_model;
@@ -2109,6 +2114,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (geminiKeyInput && geminiKeyInput.value.trim()) {
         payload.gemini_api_key = geminiKeyInput.value.trim();
+      }
+      if (pexelsKeyInput && pexelsKeyInput.value.trim()) {
+        payload.pexels_api_key = pexelsKeyInput.value.trim();
       }
       if (geminiModelSelect) {
         payload.gemini_model = geminiModelSelect.value;

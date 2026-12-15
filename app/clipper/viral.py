@@ -284,7 +284,7 @@ def hook_title_offline(text: str, max_chars: int = 60) -> str:
 
 
 # ----------------------------------------------------------------------------- optional LLM re-rank (Claude)
-MODEL = "claude-haiku-5-5"
+MODEL = "claude-haiku-4-5"          # default; Settings "anthropic_model" overrides
 URL = "https://api.anthropic.com/v1/messages"
 
 
@@ -347,17 +347,17 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
 
 # ----------------------------------------------------------------------------- main entry
 def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
+    from app.config import get_settings
     if api_key.startswith("sk-ant"):
         r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-                          json={"model": MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]})
+                          json={"model": get_settings().get("anthropic_model") or MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]})
         r.raise_for_status()
         text = "".join(b.get("text", "") for b in r.json()["content"])
         return json.loads(text[text.index("{"): text.rindex("}") + 1])
 
-    from app.config import get_settings
     primary = get_settings().get("gemini_model") or "gemini-3.8-flash"
     candidates = []
-    for m in (primary, "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"):
+    for m in (primary, "gemini-3.5-flash-lite", "gemini-3.8-flash"):
         if m and m not in candidates:
             candidates.append(m)
     last_err: Optional[Exception] = None

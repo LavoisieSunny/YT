@@ -507,7 +507,7 @@ def api_history():
 @app.get("/api/settings")
 def api_get_settings():
     s = get_settings()
-    for k in ("youtube_api_key", "anthropic_api_key", "gemini_api_key"):
+    for k in ("youtube_api_key", "anthropic_api_key", "gemini_api_key", "pexels_api_key"):
         s[k + "_set"] = bool(s.get(k))
         s[k] = ""
     return s
