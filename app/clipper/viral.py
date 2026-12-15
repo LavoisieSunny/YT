@@ -346,6 +346,14 @@ def llm_rerank(api_key: str, cands: List[Dict], niche_hint: str = "", timeout: i
 
 
 # ----------------------------------------------------------------------------- main entry
+def _num(v, default: float = 0.0) -> float:
+    """The model sometimes answers 'curiosity' or '8/10' where a number belongs: never let that crash the run."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v))
+    return float(m.group()) if m else default
+
+
 def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
     from app.config import get_settings
     if api_key.startswith("sk-ant"):
@@ -410,13 +418,16 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
             logger.warning("Scout chunk %d/%d failed: %s", n + 1, len(chunks), e)
             continue
         for it in items:
-            i, j = int(it["start_id"]), int(it["end_id"])
+            try:
+                i, j = int(_num(it["start_id"], -1)), int(_num(it["end_id"], -1))
+            except (KeyError, TypeError):
+                continue
             if not 0 <= i <= j < len(segs):
                 continue
             start, end = segs[i]["start"], segs[j]["end"]
             if end - start > max_len or end - start < min(10.0, max_len):
                 continue                       # never cut a moment in half to make it fit
-            h, p, e, s = (max(0, min(10, float(it.get(k, 0)))) for k in ("hook", "payoff", "emotion", "standalone"))
+            h, p, e, s = (max(0.0, min(10.0, _num(it.get(k), 5.0 if k == "emotion" else 0.0))) for k in ("hook", "payoff", "emotion", "standalone"))
             rating = int(round(10 * (0.35 * h + 0.35 * p + 0.15 * e + 0.15 * s)))
             if min(h, p, s) < 6:
                 rating = min(rating, 55)
@@ -441,7 +452,7 @@ def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
               'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + body)
     out: List[Dict] = []
     for it in llm_json(api_key, prompt).get("ranked", []):
-        k, score = int(it["id"]), max(0, min(99, int(it.get("score", 0))))
+        k, score = int(_num(it.get("id"), -1)), max(0, min(99, int(_num(it.get("score"), 0))))
         if 0 <= k < len(cands) and score >= 60:
             out.append(dict(cands[k], rating=score, raw=score, hook_title=str(it.get("title", ""))[:70],
                             reason="Why: " + str(it.get("reason", ""))[:160]))

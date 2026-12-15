@@ -377,7 +377,7 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
     """Explanatory beats for the bottom panel. No AI -> [] (full screen speaker)."""
     if not api_key or not words:
         return []
-    from app.clipper.viral import llm_json
+    from app.clipper.viral import llm_json, _num
     stock = bool((get_settings().get("pexels_api_key") or "").strip())
     speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
     spoken = " ".join(t for _, _, t in words)
@@ -391,7 +391,7 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
               "Never invent facts or numbers. Hindi/Hinglish speech: on-screen text in Hinglish. Items max 30 chars, no emoji. "
               'JSON only: {"cards":[{"start":0,"kind":"flow","title":"","hl":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
     try:
-        raw = sorted(llm_json(api_key, prompt, 60).get("cards", []), key=lambda x: float(x.get("start", 0)))[:max_cards]
+        raw = sorted(llm_json(api_key, prompt, 60).get("cards", []), key=lambda x: _num(x.get("start")))[:max_cards]
     except Exception as e:
         logger.warning("AI visual plan failed: %s", e)
         return []
@@ -401,8 +401,8 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
         kind = card.get("kind")
         if kind not in ("broll", "quote", "flow", "steps", "compare", "stat") or (kind == "broll" and not stock):
             continue
-        a = max(0.3, float(card.get("start", 0)))
-        b = float(raw[n + 1].get("start", 0)) if n + 1 < len(raw) else clip_dur - 0.1
+        a = max(0.3, _num(card.get("start")))
+        b = _num(raw[n + 1].get("start")) if n + 1 < len(raw) else clip_dur - 0.1
         if kind == "stat":                     # no invented numbers: every digit must have been spoken
             digits = re.findall(r"\d+", str(card.get("title", "")))
             if not digits or any(d not in re.findall(r"\d+", spoken) for d in digits):
