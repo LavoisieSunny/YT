@@ -150,13 +150,15 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 for k, (png, a, b) in enumerate(card_files):
                     if k in footage:
                         n_in = 1 + len(card_files) + list(footage).index(k)
-                        chain.append(f"[{n_in}:v]scale={OW}:{BOT}:force_original_aspect_ratio=increase,crop={OW}:{BOT},fps={FPS},"
-                                     f"setsar=1,setpts=PTS+{a:.2f}/TB[b{k}]")
+                        chain.append(f"[{n_in}:v]scale={OW}:{BOT}:force_original_aspect_ratio=increase,crop={OW}:{BOT},fps={FPS},setsar=1,"
+                                     f"setpts=PTS+{a:.2f}/TB,scale=w='trunc({OW}*(1.0+0.10*clip((t-{a:.2f})/{b - a:.2f},0,1))/2)*2':h=-2:eval=frame,"
+                                     f"crop={OW}:{BOT}[b{k}]")
                         chain.append(f"[{prev}][b{k}]overlay=0:0:eof_action=pass:enable='between(t,{a:.2f},{b:.2f})'[pb{k}]")
                         prev = f"pb{k}"
                     fade = "fade=t=in:st=0:d=0.3:alpha=1," if fade_in[k] else ""
                     chain.append(f"[{k + 1}:v]format=rgba,scale={OW}:{BOT},{fade}setpts=PTS+{a:.2f}/TB[c{k}]")
-                    chain.append(f"[{prev}][c{k}]overlay=0:0:eof_action=pass[p{k}]")
+                    slide = f"y='if(lt(t,{a + 0.3:.2f}),{BOT}*pow(max(0,1-(t-{a:.2f})/0.3),2),0)'" if fade_in[k] else "y=0"
+                    chain.append(f"[{prev}][c{k}]overlay=x=0:{slide}:eof_action=pass[p{k}]")
                     prev = f"p{k}"
                 chain.append(f"[top][{prev}]vstack=inputs=2:shortest=1[v1]")
             elif is_broll_pip:

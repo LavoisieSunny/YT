@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import requests
 
 from app.config import get_settings
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.clipper.viral import GENERIC, STOP, build_segments, MODEL, URL
 from app.utils.ffmpeg_utils import strip_emoji
@@ -28,8 +28,9 @@ from app.utils.sync_tools import Word
 logger = logging.getLogger("clipper.visuals")
 
 W, H = 1080, 960
-ACCENT = {"keypoints": (255, 176, 32), "steps": (34, 211, 238), "compare": (244, 114, 182), "stat": (52, 211, 153)}
-TAG = {"keypoints": "KEY POINTS", "steps": "STEP BY STEP", "compare": "VERSUS", "stat": "BY THE NUMBERS"}
+ACCENT = {"keypoints": (255, 176, 32), "steps": (34, 211, 238), "compare": (244, 114, 182), "stat": (52, 211, 153),
+          "quote": (251, 191, 36), "flow": (129, 140, 248)}
+TAG = {"keypoints": "KEY POINTS", "steps": "STEP BY STEP", "compare": "VERSUS", "stat": "BY THE NUMBERS", "flow": "HOW IT CONNECTS"}
 BG_TOP, BG_BOT = (11, 15, 26), (20, 27, 48)
 FILLER_LEAD = re.compile(r"^(?:(?:and|but|so|well|okay|ok|yeah|um|uh|like|then|now|see|look|right|i mean|you know|you see|basically|actually)[, ]+)+", re.I)
 ORD = re.compile(r"\b(first(?:ly)?|second(?:ly)?|third(?:ly)?|fourth|step\s*\d|next|then|finally|lastly|number (?:one|two|three|four))\b", re.I)
@@ -109,6 +110,25 @@ def _gradient() -> Image.Image:
     return img
 
 
+def _glow(img: Image.Image, color) -> Image.Image:
+    """Two soft colour glows behind the content: a flat navy slab looks cheap, this looks designed."""
+    layer = Image.new("RGB", (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.ellipse((-260, -300, 520, 480), fill=tuple(int(c * 0.55) for c in color))
+    d.ellipse((W - 520, H - 420, W + 280, H + 340), fill=tuple(int(c * 0.40) for c in color))
+    layer = layer.filter(ImageFilter.GaussianBlur(140))
+    return Image.blend(img, Image.composite(layer, img, Image.new("L", (W, H), 255)), 0.55)
+
+
+def _arrow(d, a, b, color, w=10):
+    import math
+    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+    tip = b
+    d.line([a, (tip[0] - 26 * math.cos(ang), tip[1] - 26 * math.sin(ang))], fill=color, width=w)
+    d.polygon([tip, (tip[0] - 46 * math.cos(ang - 0.45), tip[1] - 46 * math.sin(ang - 0.45)),
+               (tip[0] - 46 * math.cos(ang + 0.45), tip[1] - 46 * math.sin(ang + 0.45))], fill=color)
+
+
 def _chip(draw, xy, text, font, color):
     x, y = xy
     tw = draw.textlength(text, font=font)
@@ -138,11 +158,33 @@ def render_card(card: Dict, out_path: Path) -> str:
     alltext = " ".join([card.get("title", "")] + list(card.get("items", [])) + [card.get("caption", "")] +
                        [x for side in ("left", "right") for x in ([card.get(side, {}).get("label", "")] + list(card.get(side, {}).get("items", [])))])
     path = pick_font_path(alltext)
-    img = _gradient()
+    img = _glow(_gradient(), color)
     d = ImageDraw.Draw(img)
     d.rectangle((0, 0, 14, H), fill=color)                                     # accent bar
-    _chip(d, (70, 56), TAG.get(kind, "KEY POINTS"), _font(path, 26), color)
     M = 70
+    if kind == "quote":                                                        # poster-style punchline, key word lit up
+        words = strip_emoji(card.get("title", "")).split()
+        hl = re.sub(r"\W", "", str(card.get("hl", "")).lower())
+        d.text((M, 70), "\u201c", font=_font(path, 300), fill=color)
+        for size in range(100, 49, -6):
+            f = _font(path, size); lines, cur = [], []
+            for w in words:
+                if cur and d.textlength(" ".join(cur + [w]), font=f) > W - 2 * M:
+                    lines.append(cur); cur = []
+                cur.append(w)
+            lines.append(cur)
+            if len(lines) <= 5:
+                break
+        y = 330 + max(0, (5 - len(lines)) * f.size * 0.55)
+        for ln in lines:
+            x = M
+            for w in ln:
+                lit = hl and re.sub(r"\W", "", w.lower()) == hl
+                d.text((x, y), w, font=f, fill=color if lit else (255, 255, 255))
+                x += d.textlength(w + " ", font=f)
+            y += int(f.size * 1.25)
+        return _save(img, out_path)
+    _chip(d, (70, 56), TAG.get(kind, "KEY POINTS"), _font(path, 26), color)
 
     if kind == "stat":
         num = strip_emoji(card.get("title", "")).strip() or "—"
@@ -161,7 +203,25 @@ def render_card(card: Dict, out_path: Path) -> str:
         d.text((M, y), ln, font=ft, fill=(255, 255, 255)); y += int(ft.size * 1.18)
     body_top = max(y + 30, 300)
 
-    if kind == "steps":
+    if kind == "flow":                                                         # cause -> effect -> result diagram
+        items = (card.get("items", []) + [" ", " "])[:3] if len(card.get("items", [])) != 2 else card.get("items", [])
+        bw, bh = 400, 150
+        pos = ([(W // 2, body_top + 90), (W // 2, body_top + 470)] if len(items) == 2 else
+               [(W // 2, body_top + 80), (W - M - bw // 2, body_top + 480), (M + bw // 2, body_top + 480)])
+        if len(pos) == 2:
+            _arrow(d, (W // 2, pos[0][1] + bh // 2 + 14), (W // 2, pos[1][1] - bh // 2 - 14), color)
+        else:
+            A, B, C = pos
+            _arrow(d, (A[0] + 90, A[1] + bh // 2 + 14), (B[0] + 40, B[1] - bh // 2 - 14), color)
+            _arrow(d, (B[0] - bw // 2 - 12, B[1]), (C[0] + bw // 2 + 12, C[1]), color)
+            _arrow(d, (C[0] - 40, C[1] - bh // 2 - 14), (A[0] - 90, A[1] + bh // 2 + 14), color)
+        for i, (cx, cy) in enumerate(pos):
+            d.rounded_rectangle((cx - bw // 2, cy - bh // 2, cx + bw // 2, cy + bh // 2), radius=30, fill=(26, 34, 60), outline=color, width=4)
+            f, ls = fit_text(d, items[i], path, bw - 50, 3, 44, 26)
+            ty = cy - int((len(ls) - 1) * f.size * 1.15 / 2)
+            for ln in ls:
+                d.text((cx, ty), ln, font=f, fill=(245, 247, 255), anchor="mm"); ty += int(f.size * 1.15)
+    elif kind == "steps":
         items = card.get("items", [])[:4] or [" "]
         n = len(items); gap = 44
         bh = min(150, (H - body_top - 60 - gap * (n - 1)) // n)
@@ -314,39 +374,49 @@ def plan_cards_offline(words: Sequence[Word], clip_dur: float, max_cards: int = 
 
 # ----------------------------------------------------------------------------- AI visual director
 def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_cards: int = 8) -> List[Dict]:
-    """Explanatory beats for the bottom panel. No AI -> [] (full screen), never a card that repeats the speech."""
+    """Explanatory beats for the bottom panel. No AI -> [] (full screen speaker)."""
     if not api_key or not words:
         return []
     from app.clipper.viral import llm_json
-    if not (get_settings().get("pexels_api_key") or "").strip():
-        return []                  # text boxes alone are dull: full-screen speaker is better
-    stock = True
+    stock = bool((get_settings().get("pexels_api_key") or "").strip())
     speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
     spoken = " ".join(t for _, _, t in words)
-    prompt = (f"Direct the bottom visual panel of a {clip_dur:.0f}s vertical video. Plan up to {max_cards} beats, a change every 3-6 s. "
-              "EXPLAIN or illustrate the idea; never repeat the spoken sentence. Kinds: "
-              + ("broll (real footage: 'query' = 2-4 concrete English words to film, 'title' = max 5 word headline; use for most beats), " if stock else "")
-              + "steps (title + 2-3 items), compare (left and right, each label + up to 2 items), stat (title = a number actually said, caption). "
+    heard = set(re.sub(r"\W", "", t.lower()) for _, _, t in words)
+    prompt = (f"Direct the bottom visual panel of a {clip_dur:.0f}s vertical video, like a top podcast-clip editor. Plan up to {max_cards} beats, "
+              "each 3-5 s, and NEVER the same kind twice in a row. Illustrate the IDEA, do not transcribe the speech. Kinds: "
+              + ("broll (real footage: 'query' = 2-4 concrete filmable English words, 'title' = headline of max 5 words; use for about half the beats), " if stock else "")
+              + "quote (the single sharpest line, copied EXACTLY from the speech, 5-12 words, as 'title', plus 'hl' = the one word to light up; at most 2 per video), "
+              "flow (3 items, each max 22 chars, showing cause -> effect -> result the speaker actually described), "
+              "steps (title + 2-3 items), compare (left/right, label + up to 2 items), stat (title = a number actually said, caption). "
               "Never invent facts or numbers. Hindi/Hinglish speech: on-screen text in Hinglish. Items max 30 chars, no emoji. "
-              'JSON only: {"cards":[{"start":0,"kind":"steps","title":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
+              'JSON only: {"cards":[{"start":0,"kind":"flow","title":"","hl":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
     try:
         raw = sorted(llm_json(api_key, prompt, 60).get("cards", []), key=lambda x: float(x.get("start", 0)))[:max_cards]
     except Exception as e:
         logger.warning("AI visual plan failed: %s", e)
         return []
     out: List[Dict] = []
+    quotes = 0
     for n, card in enumerate(raw):
-        if card.get("kind") not in ("broll", "steps", "compare", "stat"):
+        kind = card.get("kind")
+        if kind not in ("broll", "quote", "flow", "steps", "compare", "stat") or (kind == "broll" and not stock):
             continue
         a = max(0.3, float(card.get("start", 0)))
         b = float(raw[n + 1].get("start", 0)) if n + 1 < len(raw) else clip_dur - 0.1
-        if card["kind"] == "stat":             # no invented numbers: every digit must have been spoken
+        if kind == "stat":                     # no invented numbers: every digit must have been spoken
             digits = re.findall(r"\d+", str(card.get("title", "")))
             if not digits or any(d not in re.findall(r"\d+", spoken) for d in digits):
                 continue
+        if kind == "quote":                    # must really be said, and at most twice
+            qw = [re.sub(r"\W", "", w.lower()) for w in str(card.get("title", "")).split()]
+            if quotes >= 2 or len(qw) < 4 or sum(w in heard for w in qw) < 0.8 * len(qw):
+                continue
+            quotes += 1
         items = [strip_emoji(str(x))[:38] for x in card.get("items", [])][:3]
-        card.update(title=strip_emoji(str(card.get("title", "")))[:34], start=a, end=b)
-        parts = len(items) if card["kind"] == "steps" and items and (b - a) / len(items) >= 1.6 else 1
+        if kind == "flow" and len(items) < 2:
+            continue
+        card.update(title=strip_emoji(str(card.get("title", "")))[:(110 if kind == "quote" else 34)], start=a, end=b)
+        parts = len(items) if kind == "steps" and items and (b - a) / len(items) >= 1.6 else 1
         for k in range(parts):                      # steps appear one at a time
             step = (b - a) / parts
             out.append(dict(card, items=items[:k + 1] if parts > 1 else items, start=a + k * step, end=a + (k + 1) * step, cont=k > 0))
