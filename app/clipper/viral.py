@@ -369,24 +369,28 @@ def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
         if m and m not in candidates:
             candidates.append(m)
     last_err: Optional[Exception] = None
-    per_try = min(timeout, 40)
-    for idx, model in enumerate(candidates):
-        try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": api_key}, timeout=per_try if idx == 0 and len(candidates) > 1 else timeout,
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
-            )
-            if r.status_code in (404, 429, 500, 502, 503, 504):
-                last_err = requests.HTTPError(f"{r.status_code} for {model}: {r.text[:160]}", response=r)
-                logger.warning("Gemini model %s returned %s, trying fallback...", model, r.status_code)
-                continue
-            r.raise_for_status()
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(text[text.index("{"): text.rindex("}") + 1])
-        except Exception as e:
-            last_err = e
-            logger.warning("Gemini model %s failed (%s), trying fallback...", model, e)
+    import time
+    for attempt in range(3):                 # a busy service is usually fine again a few seconds later
+        if attempt:
+            time.sleep(4 * attempt)
+        per_try = min(timeout, 40)
+        for idx, model in enumerate(candidates):
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": api_key}, timeout=per_try if idx == 0 and len(candidates) > 1 else timeout,
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
+                )
+                if r.status_code in (404, 429, 500, 502, 503, 504):
+                    last_err = requests.HTTPError(f"{r.status_code} for {model}: {r.text[:160]}", response=r)
+                    logger.warning("Gemini model %s returned %s, trying fallback...", model, r.status_code)
+                    continue
+                r.raise_for_status()
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return json.loads(text[text.index("{"): text.rindex("}") + 1])
+            except Exception as e:
+                last_err = e
+                logger.warning("Gemini model %s failed (%s), trying fallback...", model, e)
     raise last_err or RuntimeError("All Gemini models failed")
 
 

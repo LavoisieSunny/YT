@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app import jobs
 from app.clipper.broll import fetch_broll
+from app.clipper.reframe import plan_reframe, speaker_filters
 from app.clipper.engine import _SUB_STYLES, _cues_from_words, _transcribe_words, detect_active_speaker_crop, get_temp_dir
 from app.clipper.source import get_clip_source
 from app.clipper.transcript import devanagari_to_hinglish
@@ -137,13 +138,19 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 if cw > W:
                     cw, ch = _even(W), _even(W * 16 / 9)
             cx = max(0, (W - cw) // 2)
+            segs = None
             if face_track and W > cw + 4:
                 with jobs.span(25, 30):
-                    cx = detect_active_speaker_crop(src, seek, duration, W, H, notes, crop_w=cw)
+                    try:
+                        segs = plan_reframe(src, seek, duration, W, H, cw, notes)
+                    except Exception as e:
+                        notes.append(f"Smart reframe failed ({e}); used one crop for the clip.")
+                    if segs is None:
+                        cx = detect_active_speaker_crop(src, seek, duration, W, H, notes, crop_w=cw)
             cy = max(0, (H - ch) // 2)
             chain = []
             if split:
-                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{TOP},setsar=1[spk]")
+                chain += speaker_filters(segs, cx, cw, ch, cy, OW, TOP, "spk")
                 chain.append(_punch("spk", "top", OW, TOP))
                 chain.append(f"color=c=0x0b0f1a:s={OW}x{BOT}:r={FPS}[panel]")
                 prev = "panel"
@@ -173,7 +180,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 )
                 chain.append(f"[bg][pip]overlay={px}:{py}:shortest=1[v1]")
             else:
-                chain.append(f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={OW}:{OH},setsar=1[spk]")
+                chain += speaker_filters(segs, cx, cw, ch, cy, OW, OH, "spk")
                 chain.append(_punch("spk", "v1", OW, OH))
             cur = "v1"
 
