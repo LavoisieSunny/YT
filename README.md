@@ -54,3 +54,16 @@ Limits (be aware):
 - Download safeguard: clips are cut from a verified section download, or from the full cached video with an exact seek.
 - UNVERIFIED on a real machine: live YouTube caption fetching, local Whisper speed/accuracy, Claude calls, Hindi card fonts
   (needs a Devanagari font such as Nirmala UI), face tracking on Windows.
+
+## Kids Rhyme Studio (Kids tab, top card)
+Paste a rhyme link and/or a topic, pick Hindi or English, press **Create video and reels**. You get, in `Kids_Rhymes/<title>/`:
+- `<title> - Full Video.mp4`
+- `<title> - Reel 1.mp4` ... (2-3 vertical reels, 15-30 s)
+- `<title> - Post Guide.docx` (titles, taglines, hashtags, description for the video and every reel) and `UPLOAD_DESK.html` (same text with Copy buttons)
+- `project.json` and `_assets/` (lets a run be re-cut or resumed)
+
+Real singing needs the optional Colab server (`colab_song_server.py`, set `SONG_API_URL`); without it a spoken chant is used.
+
+### For a future agent
+`app/agent_tools.py` is the single registry of callable tools (`kids_create_project`, `kids_list_projects`, `kids_get_project`, `kids_recut_reels`).
+`GET /api/agent/tools` lists them with JSON schemas, `POST /api/agent/call {"name", "args"}` runs one (long ones return a `job_id`; poll `/api/jobs/<id>`). Add new capabilities by adding an entry there.

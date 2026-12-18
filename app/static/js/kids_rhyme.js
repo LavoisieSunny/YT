@@ -1,35 +1,99 @@
+// Kids Rhyme Studio: link or topic in, one full video + vertical reels + post guide out.
 (() => {
   const tab = document.getElementById('tab-kids-studio');
   if (!tab) return;
-  const box = document.createElement('div');
-  box.style.cssText = 'padding:16px;margin-bottom:16px;border:1px solid var(--border-subtle);border-radius:8px;display:grid;gap:8px';
-  const css = 'padding:8px 12px;background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:6px;color:var(--text-primary);font:inherit';
-  box.innerHTML = `<h3>Make a new rhyme from a reference</h3>
-    <input id="rmRef" style="${css}" placeholder="YouTube link or file path (only its tempo is used)">
-    <input id="rmTopic" style="${css}" placeholder="Topic, e.g. brushing teeth">
-    <select id="rmLang" style="${css}"><option value="hi">Hindi</option><option value="en">English</option></select>
-    <button id="rmGo" type="button" style="${css};cursor:pointer">Make rhyme video</button>
-    <div id="rmStatus" aria-live="polite"></div><video id="rmVideo" controls hidden style="max-width:100%;max-height:360px"></video>`;
-  tab.prepend(box);
-  const $ = (id) => document.getElementById(id);
-  const call = async (url, opts) => {
-    const r = await fetch(url, opts), d = await r.json();
-    if (!r.ok) throw new Error(d.detail || 'Request failed');
+  const STEPS = ['Learning the reference', 'Writing the rhyme', 'Making the song', 'Drawing the scenes', 'Rendering the full video', 'Cutting vertical reels', 'Writing titles & hashtags'];
+  const el = (tag, props = {}, kids = []) => {
+    const n = Object.assign(document.createElement(tag), props);
+    kids.forEach((k) => n.append(k));
+    return n;
+  };
+  const api = async (url, body) => {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Something went wrong');
     return d;
   };
-  $('rmGo').onclick = async () => {
-    $('rmGo').disabled = true; $('rmVideo').hidden = true; $('rmStatus').textContent = 'Starting...';
-    try {
-      const { job_id } = await call('/api/kids/rhyme', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: $('rmRef').value, topic: $('rmTopic').value, lang: $('rmLang').value }) });
-      for (;;) {
-        const j = await call('/api/jobs/' + job_id);
-        $('rmStatus').textContent = j.message || '';
-        if (j.status === 'done') { $('rmVideo').src = j.result.stream_url; $('rmVideo').hidden = false; $('rmStatus').textContent = 'Saved as ' + j.result.filename; break; }
-        if (j.status !== 'running' && j.status !== 'queued') throw new Error(j.error || j.status);
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    } catch (e) { $('rmStatus').textContent = e.message; }
-    $('rmGo').disabled = false;
+  const style = el('style', { textContent: `
+    .ks{padding:20px;margin-bottom:16px;border:1px solid var(--border-subtle);border-radius:12px;display:grid;gap:12px}
+    .ks h3{margin:0}.ks .muted{color:var(--text-secondary);font-size:13px;margin:0}
+    .ks input,.ks select,.ks button{padding:10px 12px;background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:8px;color:var(--text-primary);font:inherit}
+    .ks button{cursor:pointer}.ks .primary{background:var(--accent,#f59e0b);color:#111;font-weight:700;border:0;padding:12px}
+    .ks .seg{display:flex;gap:6px}.ks .seg button[aria-pressed=true]{background:var(--accent,#f59e0b);color:#111;font-weight:600}
+    .ks .steps{display:grid;gap:4px;font-size:13px}.ks .steps div{opacity:.45}.ks .steps .on{opacity:1;font-weight:600}.ks .steps .done{opacity:.8}
+    .ks .bar{height:6px;border-radius:3px;background:var(--bg-input);overflow:hidden}.ks .bar i{display:block;height:100%;background:var(--accent,#f59e0b);transition:width .4s}
+    .ks .reels{display:flex;gap:12px;flex-wrap:wrap}.ks .reels figure{margin:0;width:140px}.ks .reels video{width:140px;border-radius:8px;background:#000}
+    .ks figcaption{font-size:12px;color:var(--text-secondary)}.ks .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .ks .list>div{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border-subtle)}` });
+  const ref = el('input', { placeholder: 'YouTube link of a rhyme to learn from (optional)', ariaLabel: 'Reference link' });
+  const topic = el('input', { placeholder: 'Topic, e.g. brushing teeth (optional)', ariaLabel: 'Topic' });
+  let lang = 'hi';
+  const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Language' });
+  [['hi', 'Hindi'], ['en', 'English']].forEach(([v, t]) => {
+    const b = el('button', { type: 'button', textContent: t });
+    b.setAttribute('aria-pressed', String(v === lang));
+    b.onclick = () => { lang = v; [...seg.children].forEach((c) => c.setAttribute('aria-pressed', String(c === b))); };
+    seg.append(b);
+  });
+  const mk = (options, sel) => { const s = el('select'); options.forEach(([v, t]) => s.append(el('option', { value: v, textContent: t, selected: v === sel }))); return s; };
+  const verses = mk([['2', '2 verses (about 1 min)'], ['3', '3 verses (about 1.5 min)'], ['4', '4 verses (about 2 min)']], '3');
+  const reels = mk([['2', '2 reels'], ['3', '3 reels']], '3');
+  const aspect = mk([['16:9', 'Wide (YouTube)'], ['9:16', 'Vertical']], '16:9');
+  const more = el('details', {}, [el('summary', { textContent: 'More options' }), el('div', { className: 'row', style: 'margin-top:8px' }, [verses, reels, aspect])]);
+  const go = el('button', { type: 'button', className: 'primary', textContent: 'Create video and reels' });
+  const bar = el('div', { className: 'bar', hidden: true }, [el('i')]);
+  const steps = el('div', { className: 'steps', hidden: true }, STEPS.map((t) => el('div', { textContent: t })));
+  const status = el('div', { className: 'muted', ariaLive: 'polite' });
+  const result = el('div'), listBox = el('div', { className: 'list' });
+  tab.prepend(el('div', { className: 'ks' }, [style,
+    el('h3', { textContent: 'Kids Rhyme Studio' }),
+    el('p', { className: 'muted', textContent: 'Paste a rhyme link or type a topic. You get one full video, vertical reels for Shorts and Reels, and a ready-to-copy guide with titles, hashtags and descriptions.' }),
+    ref, topic, seg, more, go, bar, steps, status, result, el('h4', { textContent: 'My rhymes', style: 'margin:8px 0 0' }), listBox]));
+
+  const openIn = (folder, mode) => api('/api/clipper/open-desk', { folder, mode }).catch((e) => { status.textContent = e.message; });
+  const show = (r) => {
+    result.replaceChildren();
+    const btn = (t, mode) => el('button', { type: 'button', textContent: t, onclick: () => openIn(r.folder, mode) });
+    result.append(
+      el('h4', { textContent: r.title }),
+      Object.assign(el('video', { controls: true, src: r.full_url, style: 'max-width:100%;max-height:340px;border-radius:8px;background:#000' })),
+      el('div', { className: 'reels', style: 'margin-top:12px' }, r.reels.map((x, i) => el('figure', {}, [
+        el('video', { controls: true, preload: 'metadata', src: x.url }), el('figcaption', { textContent: `Reel ${i + 1} - ${Math.round(x.seconds)}s` })]))),
+      el('div', { className: 'row', style: 'margin-top:12px' }, [btn('Open folder', 'folder'), btn('Open post guide (Word)', 'guide'), btn('Open upload desk', 'desk')]));
   };
+  const refresh = async () => {
+    try {
+      const { projects } = await api('/api/kids/projects');
+      listBox.replaceChildren(...(projects.length ? projects.map((p) => el('div', {}, [
+        el('span', { textContent: `${p.title} (${p.reels} reels)` }),
+        el('button', { type: 'button', textContent: 'Open', onclick: async () => { show(await api('/api/kids/projects/' + encodeURIComponent(p.id))); status.textContent = ''; } })]))
+        : [el('div', { className: 'muted', textContent: 'Nothing yet. Your finished rhymes appear here.' })]));
+    } catch (e) { /* list is optional */ }
+  };
+  const progress = (msg) => {
+    const m = /^Step (\d+)\/(\d+)/.exec(msg || '');
+    if (!m) return;
+    const i = +m[1];
+    bar.firstChild.style.width = Math.round(((i - 1) / STEPS.length) * 100) + '%';
+    [...steps.children].forEach((c, k) => { c.className = k + 1 < i ? 'done' : k + 1 === i ? 'on' : ''; c.textContent = (k + 1 < i ? '\u2713 ' : '') + STEPS[k]; });
+  };
+  go.onclick = async () => {
+    go.disabled = true; result.replaceChildren(); bar.hidden = steps.hidden = false; status.textContent = 'Starting...'; progress('Step 1/7');
+    try {
+      const { job_id } = await api('/api/kids/studio', { reference: ref.value, topic: topic.value, lang, verses: +verses.value, reels: +reels.value, aspect_ratio: aspect.value });
+      for (;;) {
+        const j = await api('/api/jobs/' + job_id);
+        status.textContent = j.message || ''; progress(j.message);
+        if (j.status === 'done') {
+          show(j.result); bar.firstChild.style.width = '100%'; steps.hidden = true;
+          status.textContent = j.result.engine === 'built-in chant' ? 'Done. Voice: built-in chant. For real singing, set SONG_API_URL (see colab_song_server.py).' : 'Done.';
+          refresh(); break;
+        }
+        if (j.status !== 'running' && j.status !== 'queued') throw new Error(j.error || j.status);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    } catch (e) { status.textContent = e.message; }
+    go.disabled = false;
+  };
+  refresh();
 })();

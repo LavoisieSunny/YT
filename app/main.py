@@ -25,6 +25,7 @@ from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper
 from app.clipper import pipeline as clip_pipeline
 from app.clipper.reel import render_reel
 from app.kids.rhyme_maker import make_rhyme
+from app.kids.studio import create_project, list_projects, load_project, recut_reels
 from app.clipper.transcript import load_cached as load_transcript, whisper_available
 from app.exporter import build_pack
 from app.metadata.generator import generate as generate_metadata
@@ -1044,6 +1045,82 @@ class KidsRhymeRequest(BaseModel):
     aspect_ratio: str = "16:9"
 
 
+class KidsStudioRequest(BaseModel):
+    reference: str = ""
+    topic: str = ""
+    lang: str = "hi"
+    verses: int = 3
+    aspect_ratio: str = "16:9"
+    reels: int = 3                      # vertical reels cut from every video (2-3 by default)
+
+
+def _kids_root() -> Path:
+    return get_download_dir("kids") / "Kids_Rhymes"
+
+
+def _kids_view(m: Dict[str, Any]) -> Dict[str, Any]:
+    pod = Path(m["folder"]) if m.get("folder") else _kids_root() / m["id"]
+    return {**m, "folder": str(pod), "full_url": _stream_url(str(pod / m["full_video"])) if m.get("full_video") else "",
+            "reels": [{**r, "url": _stream_url(str(pod / r["file"]))} for r in m.get("reels", [])]}
+
+
+@app.post("/api/kids/studio")
+def api_kids_studio(req: KidsStudioRequest):
+    def work():
+        ensure_disk(_kids_root(), 3.0)
+        m = create_project(req.reference, req.topic, req.lang, req.verses, req.aspect_ratio, req.reels, _kids_root(), get_temp_dir(BASE_DIR))
+        full = Path(m["folder"]) / m["full_video"]
+        _history("kids_video", full.name, "Kids Rhyme Studio", "", f"mp4_kids_{req.aspect_ratio}", full, "local://kids-rhyme-studio")
+        return _kids_view(m)
+
+    return {"job_id": jobs.submit(work, "Kids rhyme studio")}
+
+
+@app.get("/api/kids/projects")
+def api_kids_projects():
+    return {"projects": list_projects(_kids_root())}
+
+
+@app.get("/api/kids/projects/{pid}")
+def api_kids_project(pid: str):
+    folder = _kids_root() / pid
+    if "/" in pid or "\\" in pid or not (folder / "project.json").exists():
+        raise HTTPException(404, "Project not found")
+    return _kids_view({**load_project(str(folder)), "folder": str(folder)})
+
+
+@app.get("/api/agent/tools")
+def api_agent_tools():
+    from app.agent_tools import list_tools
+    return {"tools": list_tools()}
+
+
+class AgentCall(BaseModel):
+    name: str
+    args: Dict[str, Any] = {}
+
+
+@app.post("/api/agent/call")
+def api_agent_call(req: AgentCall):
+    from app.agent_tools import call_tool
+    try:
+        return call_tool(req.name, req.args)
+    except (ValueError, KeyError) as e:
+        raise HTTPException(400, str(e))
+
+
+class KidsRecutRequest(BaseModel):
+    reels: int = 3
+
+
+@app.post("/api/kids/projects/{pid}/recut")
+def api_kids_recut(pid: str, req: KidsRecutRequest):
+    folder = _kids_root() / pid
+    if "/" in pid or "\\" in pid or not (folder / "project.json").exists():
+        raise HTTPException(404, "Project not found")
+    return {"job_id": jobs.submit(lambda: _kids_view(recut_reels(str(folder), req.reels)), "Re-cut reels")}
+
+
 @app.post("/api/kids/rhyme")
 def api_kids_rhyme(req: KidsRhymeRequest):
     out = get_download_dir("kids") / "Kids_Rhymes" / f"Rhyme_{int(time.time())}.mp4"
@@ -1294,6 +1371,9 @@ def api_open_desk(req: OpenDeskRequest):
         raise HTTPException(status_code=403, detail="Folder is outside the download folder")
     if req.mode == "folder":
         _reveal(p, select=False)
+    elif req.mode == "guide":
+        docs = sorted(p.glob("*Post Guide.docx")) or sorted(p.glob("*.docx"))
+        _reveal(docs[0] if docs else p, select=bool(docs))
     else:
         import webbrowser
         webbrowser.open((p / "UPLOAD_DESK.html").as_uri())

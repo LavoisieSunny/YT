@@ -69,6 +69,7 @@ _SETTINGS_SCHEMA = {
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
     "pexels_api_key": (str, ""),
+    "song_api_url": (str, ""),
     "logo_path": (str, ""),
     "logo_opacity": (int, 22),
     "logo_position": (str, "top_right"),

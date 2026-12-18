@@ -13,19 +13,23 @@ def _fields(kit: Dict, c: Dict, credit: str) -> List[Tuple[str, str]]:
     tags = kit.get("hashtags_30") or c.get("hashtags") or []
     out = [("YouTube title (best)", titles[0])]
     out += [(f"Title option {i}", t) for i, t in enumerate(titles[1:], 2)]
+    if kit.get("notes"):
+        out.append(("Before you upload", kit["notes"]))
+    if (kit.get("instagram") or {}).get("hooks"):
+        out.append(("Taglines (hooks)", "\n".join(kit["instagram"]["hooks"])))
     out += [("YouTube description", yt.get("description", "")), ("Pinned comment", yt.get("pinned_comment", "")),
             ("Instagram caption", ig.get("caption", "")), ("YouTube tags field", yt.get("tags_field", "")),
             ("All hashtags", " ".join(map(str, tags))), ("Credit line", credit)]
     return [(k, v) for k, v in out if str(v).strip()]
 
 
-def write_pack(out_dir: Path, entries: List[Tuple[int, str, Dict]], title: str, source: str, creator: str) -> Path:
+def write_pack(out_dir: Path, entries: List[Tuple[int, str, Dict]], title: str, source: str, creator: str, write_txt: bool = True) -> Path:
     credit = f"Original: {creator} - {source}" if creator else f"Original: {source}"
     cards = []
     for idx, rel, c in entries:
         fields = _fields(c.get("postkit") or {}, c, credit)
         clip_dir = (out_dir / rel).parent
-        for name, text in fields:                       # plain .txt files, one per field
+        for name, text in (fields if write_txt else []):   # plain .txt files, one per field
             fn = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") + ".txt"
             (clip_dir / fn).write_text(str(text), encoding="utf-8")
         rows = "".join(
@@ -54,3 +58,18 @@ try{{var s=JSON.parse(localStorage.getItem(K)||'{{}}');document.querySelectorAll
     desk = out_dir / "UPLOAD_DESK.html"
     desk.write_text(page, encoding="utf-8")
     return desk
+
+
+def write_docx(path: Path, title: str, entries: List[Tuple[int, str, Dict]], credit: str = "") -> Path:
+    """One Word guide: titles, taglines, descriptions and hashtags for every video, ready to copy."""
+    from docx import Document
+    doc = Document()
+    doc.add_heading(title, 0)
+    doc.add_paragraph("Copy each block into YouTube / Instagram when you upload.")
+    for idx, label, c in entries:
+        doc.add_heading(label + (f"  ({c['formatted_range']})" if c.get("formatted_range") else ""), 1)
+        for name, text in _fields(c.get("postkit") or {}, c, credit):
+            doc.add_heading(name, 3)
+            doc.add_paragraph(str(text))
+    doc.save(str(path))
+    return path

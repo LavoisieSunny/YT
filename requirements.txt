@@ -1,20 +1,14 @@
-# --- core (required) ---
+# Everything the app needs. Install:  pip install -r requirements.txt   (FFmpeg must also be on your PATH)
+fastapi
+uvicorn[standard]
+requests
+yt-dlp                    # YouTube breaks often: if a download fails, run  pip install -U yt-dlp
 numpy
-fastapi>=0.110.0
-uvicorn[standard]>=0.28.0
-yt-dlp>=2025.1.1          # YouTube breaks often: run `pip install -U yt-dlp` if downloads fail
-requests>=2.31.0
-pydantic>=2.0.0
-pywebview>=5.0.0          # native window; app falls back to the browser if unavailable
-
-# --- features ---
-faster-whisper>=1.0.0     # REQUIRED for the clipper on local files / videos without YouTube captions (CPU, int8, ~300 MB RAM; model downloads on first use)
-pillow>=10.0              # diagram cards for the reel's bottom panel
-opencv-python-headless>=4.9,<5   # clipper face tracking (default reframing mode)
-pywin32>=306; sys_platform == "win32"   # Windows SAPI narrator fallback + voice-sample generation
-edge-tts>=6.1.0           # recommended narrator voice for Kids studio (any OS, needs internet)
-gTTS>=2.5.0               # natural Google TTS fallback when edge-tts is blocked
-
-# --- optional (uncomment) ---
-# demucs>=4.0.1           # LOCAL vocal/instrument separation (needs ~3 GB RAM, slow on CPU)
-# gradio_client>=0.10.0   # cloud stem separation (free Spaces are unreliable)
+pillow                    # cards, pictures
+opencv-python-headless>=4.9,<5     # face tracking for reels (keep below version 5)
+faster-whisper            # speech-to-text for videos without YouTube captions (model downloads on first use)
+edge-tts                  # natural narrator / singing-chant voice (needs internet)
+python-docx               # Word guides (Download All, Kids Studio)
+# gTTS                   # optional fallback voice if edge-tts is blocked
+pywebview                 # optional: native window (the app opens in your browser without it)
+pywin32; sys_platform == "win32"   # Windows only
