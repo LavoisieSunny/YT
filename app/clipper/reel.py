@@ -102,7 +102,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 else:
                     used_layout = "speaker_full"
             elif layout == "visual_split":
-                plan = cards if cards else (plan_cards(words, duration, api_key) if (visuals and words) else [])
+                plan = cards if cards else (plan_cards(words, duration, api_key, max_cards=max(8, min(20, round(duration / 4.5)))) if (visuals and words) else [])
                 plan = sorted((dict(c) for c in plan), key=lambda c: float(c.get("start", 0)))
                 for n, c in enumerate(plan):  # stretch cards so the bottom half is never blank
                     c["start"] = 0.3 if n == 0 else float(c.get("start", 0))

@@ -10,7 +10,7 @@ pywebview>=5.0.0          # native window; app falls back to the browser if unav
 # --- features ---
 faster-whisper>=1.0.0     # REQUIRED for the clipper on local files / videos without YouTube captions (CPU, int8, ~300 MB RAM; model downloads on first use)
 pillow>=10.0              # diagram cards for the reel's bottom panel
-opencv-python-headless>=4.9   # clipper face tracking (default reframing mode)
+opencv-python-headless>=4.9,<5   # clipper face tracking (default reframing mode)
 pywin32>=306; sys_platform == "win32"   # Windows SAPI narrator fallback + voice-sample generation
 edge-tts>=6.1.0           # recommended narrator voice for Kids studio (any OS, needs internet)
 gTTS>=2.5.0               # natural Google TTS fallback when edge-tts is blocked

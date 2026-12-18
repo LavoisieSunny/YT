@@ -34,8 +34,9 @@ def _face_x(cv2, dets, frame, min_frac: float = 0.05) -> Optional[float]:
     faces = list(dets[0].detectMultiScale(gray, 1.1, 4, minSize=minsize))
     if not faces:                                          # turned head: profile looking either way
         faces = list(dets[1].detectMultiScale(gray, 1.1, 4, minSize=minsize))
-        flipped = dets[1].detectMultiScale(cv2.flip(gray, 1), 1.1, 4, minSize=minsize)
-        faces += [(480 - x - fw, y, fw, fh) for x, y, fw, fh in flipped]
+        if not faces:
+            flipped = dets[1].detectMultiScale(cv2.flip(gray, 1), 1.1, 4, minSize=minsize)
+            faces = [(480 - x - fw, y, fw, fh) for x, y, fw, fh in flipped]
     if not faces:
         return None
     x, y, fw, fh = max(faces, key=lambda f: f[2] * f[3])
@@ -50,27 +51,34 @@ def plan_reframe(video, seek: float, duration: float, W: int, H: int, crop_w: in
     except ImportError:
         return None
     dets = _detectors()
-    cap = cv2.VideoCapture(str(video))
-    if dets is None or not cap.isOpened():
+    if dets is None:
+        if notes is not None:
+            notes.append("Face-tracking files missing from OpenCV (use: pip install \"opencv-python-headless<5\"); used a centre crop.")
         return None
+    # ffmpeg hands over just 4 small frames per second: several times faster than decoding every frame in OpenCV
+    import subprocess
+    import numpy as np
+    fw, fh = 480, max(2, int(round(480.0 * H / W / 2)) * 2)
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{seek:.3f}", "-t", f"{duration:.2f}", "-i", str(video),
+           "-vf", f"fps={SAMPLE_FPS},scale={fw}:{fh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     try:
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(seek * fps))
-        step = max(1, int(round(fps / SAMPLE_FPS)))
-        xs: List[Optional[float]] = []
-        for n in range(int(duration * fps)):
-            if n % step:
-                if not cap.grab():
-                    break
-                continue
-            ok, frame = cap.read()
-            if not ok:
-                break
+        raw = subprocess.run(cmd, capture_output=True, timeout=180).stdout
+    except Exception:
+        return None
+    size = fw * fh * 3
+    xs: List[Optional[float]] = []
+    prev = None
+    for i in range(0, len(raw) - size + 1, size):
+        frame = np.frombuffer(raw[i:i + size], np.uint8).reshape(fh, fw, 3)
+        tiny = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (48, 27)).astype(np.int16)
+        if prev is not None and float(np.abs(tiny - prev).mean()) < 3.0:
+            xs.append(xs[-1])                                 # same shot, nothing moved: reuse the last answer
+        else:
             xs.append(_face_x(cv2, dets, frame))
-    finally:
-        cap.release()
+        prev = tiny
     if len(xs) < 4:
         return None
+    step, fps = 1, SAMPLE_FPS
     dt = step / fps                                       # real spacing between samples
     # 1) short face-less gaps keep the previous crop, long ones become "fit"
     kind = ["face" if x is not None else "fit" for x in xs]
