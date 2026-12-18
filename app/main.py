@@ -25,7 +25,7 @@ from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper
 from app.clipper import pipeline as clip_pipeline
 from app.clipper.reel import render_reel
 from app.kids.rhyme_maker import make_rhyme
-from app.kids.studio import create_project, list_projects, load_project, recut_reels
+from app.kids.studio import create_project, list_projects, load_project, recut_reels, resume_project
 from app.clipper.transcript import load_cached as load_transcript, whisper_available
 from app.exporter import build_pack
 from app.metadata.generator import generate as generate_metadata
@@ -37,6 +37,7 @@ from app.config import (
     BASE_DIR, BUNDLE_DIR, CACHE_DIR, add_to_history, get_download_dir, get_history, get_settings, save_settings,
 )
 from app.downloader.engine import fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
+from app.utils.names import safe_name
 from app.utils.ffmpeg_utils import FFmpegError, FFmpegMissing, IS_MAC, IS_WIN, ffmpeg_available, find_binary, ensure_disk, safe_unlink, probe_duration
 from app.video_studio.engine import (
     assemble_kids_rhyme_video, assemble_music_video, clean_temp_storage, generate_ai_scene_image,
@@ -1109,6 +1110,14 @@ def api_agent_call(req: AgentCall):
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/kids/projects/{pid}/resume")
+def api_kids_resume(pid: str):
+    folder = _kids_root() / pid
+    if "/" in pid or "\\" in pid or not (folder / "project.json").exists():
+        raise HTTPException(404, "Project not found")
+    return {"job_id": jobs.submit(lambda: _kids_view(resume_project(str(folder))), "Resume kids rhyme")}
+
+
 class KidsRecutRequest(BaseModel):
     reels: int = 3
 
@@ -1389,7 +1398,7 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
         raise HTTPException(status_code=400, detail="Video source is required.")
 
     raw_title = re.sub(r'[\\/*?:"<>|]+', "", (req.video_title or "Clipped_Reels")).strip()
-    folder_name = re.sub(r"\s+", " ", raw_title)[:80].strip() or f"Clipped_Reels_{int(time.time())}"
+    folder_name = safe_name(raw_title, 80, f"Clipped_Reels_{int(time.time())}")
     out_dir = get_download_dir(req.channel) / folder_name
 
     def work():

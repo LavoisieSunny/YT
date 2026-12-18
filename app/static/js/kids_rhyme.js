@@ -64,10 +64,13 @@
   const refresh = async () => {
     try {
       const { projects } = await api('/api/kids/projects');
-      listBox.replaceChildren(...(projects.length ? projects.map((p) => el('div', {}, [
-        el('span', { textContent: `${p.title} (${p.reels} reels)` }),
-        el('button', { type: 'button', textContent: 'Open', onclick: async () => { show(await api('/api/kids/projects/' + encodeURIComponent(p.id))); status.textContent = ''; } })]))
-        : [el('div', { className: 'muted', textContent: 'Nothing yet. Your finished rhymes appear here.' })]));
+      listBox.replaceChildren(...(projects.length ? projects.map((p) => {
+        const done = p.status === 'done';
+        return el('div', {}, [
+          el('span', { textContent: done ? `${p.title} (${p.reels} reels)` : `${p.title}: stopped${p.error ? ' (' + p.error.slice(0, 80) + ')' : ''}` }),
+          done ? el('button', { type: 'button', textContent: 'Open', onclick: async () => { show(await api('/api/kids/projects/' + encodeURIComponent(p.id))); status.textContent = ''; } })
+               : el('button', { type: 'button', textContent: 'Resume', onclick: () => run(() => api('/api/kids/projects/' + encodeURIComponent(p.id) + '/resume', {})) })]);
+      }) : [el('div', { className: 'muted', textContent: 'Nothing yet. Your finished rhymes appear here.' })]));
     } catch (e) { /* list is optional */ }
   };
   const progress = (msg) => {
@@ -77,23 +80,26 @@
     bar.firstChild.style.width = Math.round(((i - 1) / STEPS.length) * 100) + '%';
     [...steps.children].forEach((c, k) => { c.className = k + 1 < i ? 'done' : k + 1 === i ? 'on' : ''; c.textContent = (k + 1 < i ? '\u2713 ' : '') + STEPS[k]; });
   };
-  go.onclick = async () => {
+  // starts a job (create or resume), shows the steps, then the result
+  const run = async (start) => {
     go.disabled = true; result.replaceChildren(); bar.hidden = steps.hidden = false; status.textContent = 'Starting...'; progress('Step 1/7');
     try {
-      const { job_id } = await api('/api/kids/studio', { reference: ref.value, topic: topic.value, lang, verses: +verses.value, reels: +reels.value, aspect_ratio: aspect.value });
+      const { job_id } = await start();
       for (;;) {
         const j = await api('/api/jobs/' + job_id);
         status.textContent = j.message || ''; progress(j.message);
         if (j.status === 'done') {
           show(j.result); bar.firstChild.style.width = '100%'; steps.hidden = true;
           status.textContent = j.result.engine === 'built-in chant' ? 'Done. Voice: built-in chant. For real singing, set SONG_API_URL (see colab_song_server.py).' : 'Done.';
-          refresh(); break;
+          break;
         }
-        if (j.status !== 'running' && j.status !== 'queued') throw new Error(j.error || j.status);
+        if (j.status !== 'running' && j.status !== 'queued') throw new Error((j.error || j.status) + ' - your work is saved: press Resume under My rhymes.');
         await new Promise((r) => setTimeout(r, 1500));
       }
     } catch (e) { status.textContent = e.message; }
     go.disabled = false;
+    refresh();
   };
+  go.onclick = () => run(() => api('/api/kids/studio', { reference: ref.value, topic: topic.value, lang, verses: +verses.value, reels: +reels.value, aspect_ratio: aspect.value }));
   refresh();
 })();

@@ -65,5 +65,5 @@ Paste a rhyme link and/or a topic, pick Hindi or English, press **Create video a
 Real singing needs the optional Colab server (`colab_song_server.py`, set `SONG_API_URL`); without it a spoken chant is used.
 
 ### For a future agent
-`app/agent_tools.py` is the single registry of callable tools (`kids_create_project`, `kids_list_projects`, `kids_get_project`, `kids_recut_reels`).
+`app/agent_tools.py` is the single registry of callable tools (`kids_create_project`, `kids_list_projects`, `kids_get_project`, `kids_recut_reels`, `kids_resume_project`, `job_status`, `job_cancel`, `clipper_analyze`, `clipper_download_all`).
 `GET /api/agent/tools` lists them with JSON schemas, `POST /api/agent/call {"name", "args"}` runs one (long ones return a `job_id`; poll `/api/jobs/<id>`). Add new capabilities by adding an entry there.

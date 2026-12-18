@@ -15,6 +15,7 @@ def check(name, ok):
     ok_n += ok; bad_n += (not ok); print(("PASS " if ok else "FAIL ") + name)
 
 tmp = Path(tempfile.mkdtemp(prefix="reelcraft_kids_"))
+st.get_download_dir = lambda *a, **k: tmp          # the test files live here, so references inside it are allowed
 try:
     sr, beat = 44100, 0.6                                        # 100 bpm, ten 4-beat phrases with 0.6 s pauses
     t = lambda d: np.arange(int(sr * d)) / sr
@@ -83,6 +84,61 @@ try:
     check("singing: posts tagged lyrics, language and bpm", song and sent["json"]["lyrics"] == "[verse]\na\n[chorus]\nb" and sent["json"]["language"] == "hi" and sent["json"]["bpm"] == 100)
     st.requests.post = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down"))
     check("singing: server down -> None (chant is used)", st.sing_remote("https://x.example", plan, [{"line": "a", "chorus": False}], p, "en", tmp / "s2.wav", 30) is None)
+
+    # ---- hardening: names, references, resume, logo, agent tools
+    from app.utils.names import safe_name
+    check("names: trailing dot/space, reserved and illegal characters", safe_name("Baa Baa.  ") == "Baa Baa" and safe_name("CON") == "CON_" and safe_name('a:b?c') == "abc" and safe_name("...") == "Untitled")
+    for bad in ("/etc/passwd", str(tmp / "nope.mp3")):
+        try:
+            st._check_reference(bad); ok = False
+        except ValueError:
+            ok = True
+        check(f"reference: rejects {Path(bad).name}", ok)
+    st._check_reference(str(ref)); check("reference: file inside the user folders is accepted", True)
+    st.probe_video_metadata = lambda u: {"duration": 10800, "title": "3 hours of rhymes"}
+    try:
+        st.create_project("https://youtu.be/x", "", "en", 2, "16:9", 2, tmp / "o2", tmp / "w2"); ok = False
+    except ValueError as e:
+        ok = "10 minutes" in str(e)
+    check("reference: a 3-hour compilation is refused before downloading", ok)
+    calls = {"img": 0, "tts": 0}
+    real_img = st.generate_kids_scene_image
+    def flaky(pr, style, asp, out, character="", seed=None):
+        calls["img"] += 1
+        if calls["img"] == 3:
+            raise RuntimeError("rate limited")
+        return real_img(pr, style, asp, out, character=character, seed=seed)
+    real_tts = rm.generate_kids_narrator_speech
+    def counting_tts(text, out, lang="en"):
+        calls["tts"] += 1
+        return real_tts(text, out, lang)
+    st.generate_kids_scene_image, rm.generate_kids_narrator_speech = flaky, counting_tts
+    try:
+        st.create_project(str(ref), "", "en", 2, "16:9", 2, tmp / "o3", tmp / "w3"); ok = False
+    except RuntimeError:
+        ok = True
+    pod2 = next((tmp / "o3").iterdir())
+    m2 = st.load_project(str(pod2))
+    check("resume: failure is recorded with the step that failed", ok and m2["status"] == "failed" and m2["failed_step"] == "draw" and "song" in m2["done"])
+    check("resume: listed as stopped", [x["status"] for x in st.list_projects(tmp / "o3")] == ["failed"])
+    tts_before, img_before = calls["tts"], calls["img"]
+    st.generate_kids_scene_image = real_img
+    done = st.resume_project(str(pod2))
+    check("resume: finishes without repeating the song or finished pictures", done["status"] == "done" and calls["tts"] == tts_before and (pod2 / done["guide"]).exists() and len(done["reels"]) >= 2)
+    import app.utils.branding as br
+    Image.new("RGBA", (200, 200), (255, 0, 0, 255)).save(tmp / "logo.png")
+    br.get_settings = lambda: {"logo_path": str(tmp / "logo.png"), "logo_opacity": 100, "logo_position": "top_right", "logo_scale": 20}
+    clip = tmp / "plain.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=black:s=640x360:d=1", "-pix_fmt", "yuv420p", str(clip)], what="t")
+    applied = br.add_logo(clip)
+    run_ffmpeg(["-i", str(clip), "-frames:v", "1", "-vf", "crop=4:4:580:30,format=rgb24", "-f", "rawvideo", str(tmp / "px.raw")], what="px")
+    r_, g_, b_ = (tmp / "px.raw").read_bytes()[:3]
+    check("logo: burned into the top-right corner of a kids video", applied and r_ > 150 and g_ < 80)
+    br.get_settings = lambda: {}
+    check("logo: no logo set -> video untouched", br.add_logo(clip) is False)
+    from app.agent_tools import list_tools
+    names = {t["name"] for t in list_tools()}
+    check("agent: job, resume and clipper tools registered", names >= {"job_status", "job_cancel", "kids_resume_project", "clipper_analyze", "clipper_download_all"})
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{ok_n} passed, {bad_n} failed")

@@ -18,12 +18,14 @@ from app.clipper.source import download_audio_only
 from app.clipper.transcript import devanagari_to_hinglish
 from app.clipper.uploadpack import write_docx, write_pack
 from app.clipper.viral import llm_json
-from app.config import get_settings
+from app.config import get_download_dir, get_settings
 from app.kids.analyze import analyze_reference
 from app.kids.rhyme_maker import make_music, mix_song
 from app.metadata.postkit import build_postkit_ai
 from app.safety import BLOCK
+from app.utils.branding import add_logo
 from app.utils.ffmpeg_utils import probe_duration, run_ffmpeg
+from app.utils.names import safe_name
 from app.video_studio.engine import assemble_kids_rhyme_video, generate_kids_scene_image
 
 log = logging.getLogger("kids.studio")
@@ -142,6 +144,8 @@ def _portrait(src: str, dst: Path) -> str:
 
 
 # ----------------------------------------------------------------------------- 4. the steps (each one updates project.json)
+MAX_REFERENCE_SECONDS = 600          # one rhyme, not a 3-hour compilation
+_AUDIO_VIDEO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".mp4", ".webm", ".mkv", ".mov"}
 STEPS = ("Learning the reference", "Writing the rhyme", "Making the song", "Drawing the scenes",
          "Rendering the full video", "Cutting vertical reels", "Writing titles, hashtags and descriptions")
 
@@ -165,7 +169,8 @@ def list_projects(root: Path) -> List[Dict]:
         if (d / "project.json").exists():
             m = load_project(str(d))
             out.append({"id": d.name, "folder": str(d), "title": m.get("title", d.name), "reels": len(m.get("reels", [])),
-                        "modified": int(d.stat().st_mtime), "done": m.get("done", [])})
+                        "modified": int(d.stat().st_mtime), "done": m.get("done", []),
+                        "status": m.get("status", "done" if "guide" in m.get("done", []) else "failed"), "error": m.get("error", "")})
     return sorted(out, key=lambda x: x["modified"], reverse=True)
 
 
@@ -205,6 +210,7 @@ def render_full(pod: Path, m: Dict) -> Path:
     assemble_kids_rhyme_video([str(assets / f"{x['img']}.jpg") for x in tl], str(assets / m["song"]), full,
                               "\n".join(x["caption"] for x in tl), m["inputs"]["aspect"], durations=m["durations"],
                               groups=[[i] for i in range(len(tl))])
+    add_logo(full)
     m["full_video"] = full.name
     return full
 
@@ -226,6 +232,7 @@ def cut_reels(pod: Path, m: Dict, n: int = 3, windows: Optional[List[Dict]] = No
         out = pod / f"{m['title']} - Reel {k}.mp4"
         assemble_kids_rhyme_video(imgs, str(clip_audio), out, "\n".join(x["caption"] for x in tl[a:b]), "9:16",
                                   durations=m["durations"][a:b], groups=[[i] for i in range(b - a)])
+        add_logo(out)
         reels.append({"file": out.name, "a": a, "b": b, "kind": kind, "seconds": round(t[b] - t[a], 1),
                       "hook": tl[a]["caption"] if kind != "chorus loop" else f"{m['title']}: sing along!"})
     m["reels"] = reels
@@ -254,48 +261,99 @@ def write_guide(pod: Path, m: Dict) -> None:
     m.update(guide=guide.name, desk="UPLOAD_DESK.html")
 
 
+def _check_reference(ref: str) -> None:
+    """A link, or an audio/video file inside your user or download folder: never an arbitrary path on the computer."""
+    if is_url(ref):
+        return
+    p = Path(ref).expanduser()
+    try:
+        p = p.resolve(strict=True)
+    except OSError:
+        raise ValueError("Reference file not found.")
+    roots = [Path.home().resolve(), get_download_dir().resolve()]
+    if p.suffix.lower() not in _AUDIO_VIDEO_EXT or not p.is_file() or not any(p == r or r in p.parents for r in roots):
+        raise ValueError("Use a YouTube link, or an audio/video file inside your user or download folder.")
+
+
+def _run(pod: Path, m: Dict) -> None:
+    """Runs every step that is not finished yet; saves after each; records where it failed so it can be resumed."""
+    inp = m["inputs"]
+    stages = (("song", 3, lambda: _step_song(pod, m, inp["lang"])),
+              ("draw", 4, lambda: _step_draw(pod, m, inp["aspect"])),
+              ("full", 5, lambda: render_full(pod, m)),
+              ("reels", 6, lambda: cut_reels(pod, m, inp["reels"])),
+              ("guide", 7, lambda: write_guide(pod, m)))
+    name = ""
+    try:
+        for name, n, fn in stages:
+            if name in m["done"]:
+                continue
+            m["status"] = "running"
+            _step(n)
+            fn()
+            m["done"].append(name)
+            _save(pod, m)
+    except BaseException as e:                                   # includes Cancelled: the project stays resumable
+        m.update(status="failed", failed_step=name, error=str(e)[:300])
+        _save(pod, m)
+        raise
+    m.update(status="done", error="")
+    m.pop("failed_step", None)
+    _save(pod, m)
+    jobs.report_fraction(1.0)
+
+
 def create_project(reference: str, topic: str, lang: str, n_verses: int, aspect: str, reels: int, out_dir: Path, work_root: Path) -> Dict:
     topic = (topic or "").strip()
-    if (not topic and not reference.strip()) or BLOCK.search(topic):
+    ref = reference.strip().strip('"')
+    if (not topic and not ref) or BLOCK.search(topic):
         raise ValueError("Paste a reference link and/or enter a child-friendly topic.")
+    if ref:
+        _check_reference(ref)
     work = work_root / f"kids_{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     try:
-        ref, ref_title = reference.strip().strip('"'), ""
+        ref_title = ""
         profile = {"bpm": 100, "mode": "major", "brightness": "bright", "energy": "lively", "phrase_beats": [8] * 12,
                    "n_phrases": 0, "structure_source": "standard"}
         _step(1)
         if ref:
             if is_url(ref):
                 try:
-                    ref_title = str(probe_video_metadata(ref).get("title") or "")
+                    meta = probe_video_metadata(ref)
                 except Exception:
-                    pass
+                    meta = {}
+                if float(meta.get("duration") or 0) > MAX_REFERENCE_SECONDS:
+                    raise ValueError("That video is longer than 10 minutes. Paste the link of a single rhyme, not a compilation.")
+                ref_title = str(meta.get("title") or "")
             profile = analyze_reference(str(download_audio_only(ref, work)) if is_url(ref) else ref)
         _step(2)
         plan = plan_song(profile, topic, lang, max(1, min(4, n_verses)), ref_title)
         tl = build_timeline(plan)
         for x in tl:
             x["caption"] = devanagari_to_hinglish(x["line"])
-        title = re.sub(r'[\\/*?:"<>|]+', "", str(plan.get("title") or topic or ref_title or "Kids Rhyme")).strip()[:60] or "Kids Rhyme"
+        title = safe_name(plan.get("title") or topic or ref_title, 60, "Kids Rhyme")
         pod = out_dir / title
         if pod.exists():
             pod = out_dir / f"{title} {time.strftime('%H%M%S')}"
         (pod / "_assets").mkdir(parents=True, exist_ok=True)
         slot = plan["beats_per_line"] * 60.0 / profile["bpm"]
-        m = {"id": pod.name, "title": title, "created": int(time.time()), "done": ["learn", "write"], "profile": profile, "plan": plan,
-             "timeline": tl, "slot": slot, "inputs": {"reference": ref, "topic": topic, "lang": lang, "verses": n_verses, "aspect": aspect, "reels": reels},
-             "reels": []}
+        m = {"id": pod.name, "title": title, "created": int(time.time()), "status": "running", "done": ["learn", "write"],
+             "profile": profile, "plan": plan, "timeline": tl, "slot": slot,
+             "inputs": {"reference": ref, "topic": topic, "lang": lang, "verses": n_verses, "aspect": aspect, "reels": reels}, "reels": []}
         _save(pod, m)
-        _step(3); _step_song(pod, m, lang); m["done"].append("song"); _save(pod, m)
-        _step(4); _step_draw(pod, m, aspect); m["done"].append("draw"); _save(pod, m)
-        _step(5); render_full(pod, m); m["done"].append("full"); _save(pod, m)
-        _step(6); cut_reels(pod, m, reels); m["done"].append("reels"); _save(pod, m)
-        _step(7); write_guide(pod, m); m["done"].append("guide"); _save(pod, m)
-        jobs.report_fraction(1.0)
+        _run(pod, m)
         return {**m, "folder": str(pod)}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def resume_project(folder: str) -> Dict:
+    """Finish a project that stopped part-way (rate limit, lost connection, cancelled). Finished steps are not repeated."""
+    pod, m = Path(folder), load_project(folder)
+    if m.get("status") != "done" or "guide" not in m.get("done", []):
+        _run(pod, m)
+    return {**m, "folder": str(pod)}
 
 
 def recut_reels(folder: str, n: int = 3, windows: Optional[List[Dict]] = None) -> Dict:

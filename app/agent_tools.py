@@ -27,7 +27,39 @@ def _folder(pid: str) -> str:
     return str(_root() / pid)
 
 
+def _main():
+    import app.main as m
+    return m
+
+
 TOOLS: Dict[str, Dict[str, Any]] = {
+    "job_status": {
+        "description": "Progress of a background job: status (queued/running/done/error/cancelled), message and result.",
+        "input_schema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
+        "run": lambda a: _main().api_job(a["job_id"])},
+    "job_cancel": {
+        "description": "Cancel a running job. Kids projects stay resumable.",
+        "input_schema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
+        "run": lambda a: {"cancelled": jobs.cancel(a["job_id"])}},
+    "kids_resume_project": {
+        "description": "Finish a kids project that stopped part-way. Finished steps are not repeated. Returns a job id.",
+        "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+        "run": lambda a: {"job_id": jobs.submit(lambda: studio.resume_project(_folder(a["id"])), "Resume kids rhyme")}},
+    "clipper_analyze": {
+        "description": "Find the best moments of a long video (YouTube link or local file). clip_duration 0 = any length up to 90 s, max_clips 0 = every strong moment. Returns a job id; the result has the analysis id and the clips.",
+        "input_schema": {"type": "object", "properties": {"video_source": {"type": "string"}, "clip_duration": {"type": "integer"},
+                         "max_clips": {"type": "integer"}, "language": {"type": "string"}}, "required": ["video_source"]},
+        "run": lambda a: _main().api_clipper_analyze(_main().AnalyzeClipperRequest(
+            video_source=a["video_source"], clip_duration=int(a.get("clip_duration", 0)), max_clips=int(a.get("max_clips", 0)),
+            language=a.get("language", ""), background=True))},
+    "clipper_download_all": {
+        "description": "Render every clip of an analysis into one folder with the Word guide and upload desk. Pass the clips exactly as analyze returned them. Returns a job id.",
+        "input_schema": {"type": "object", "properties": {"analysis_id": {"type": "string"}, "video_source": {"type": "string"},
+                         "video_title": {"type": "string"}, "clips": {"type": "array", "items": {"type": "object"}}},
+                         "required": ["analysis_id", "video_source", "clips"]},
+        "run": lambda a: _main().api_clipper_download_all(_main().DownloadAllClipsRequest(
+            analysis_id=a["analysis_id"], video_source=a["video_source"], video_title=a.get("video_title", ""),
+            clips=a["clips"], background=True))},
     "kids_create_project": {
         "description": "Make a kids rhyme: learn a reference link, write an original rhyme, sing it, draw it, render one full video "
                        "and 2-3 vertical reels, and write the titles/hashtags/descriptions guide. Returns a job id.",
