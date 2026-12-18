@@ -93,11 +93,11 @@ def build_postkit(hook_title: str, text: str, niche: str = "general", seeds: Seq
     desc = f"{yt[0]}\n\n" + (("In this short:\n" + "\n".join("• " + t for t in take) + "\n\n") if take else "") + cta
     if source_title:
         desc += f"\n\nFrom: {source_title}"
-    desc_tags = " ".join(bank[:15])                                   # YouTube ignores ALL hashtags when a description has more than 15
+    desc_tags = " ".join(["#shorts"] + [t for t in bank if t.lower() != "#shorts"][:4])   # 5 focused tags beat 15 diluted ones
     yt_description = f"{desc}\n\n{desc_tags}"
     ig_tags = bank[:max(1, ig_limit)]
     ig_caption = f"{ig[0]}\n\n" + ("\n".join("• " + t for t in take[:2]) + "\n\n" if take else "") + f"{cta}\n\n" + " ".join(ig_tags)
-    return {"youtube": {"titles": yt, "description": yt_description, "hashtags_15": bank[:15], "tags_field": ",".join(t[1:] for t in bank)[:490]},
+    return {"youtube": {"titles": yt, "description": yt_description, "hashtags_15": bank[:5], "pinned_comment": "What would you have done? Tell us below.", "tags_field": ",".join(t[1:] for t in bank)[:490]},
             "instagram": {"hooks": ig, "caption": ig_caption, "hashtags_limit": ig_tags},
             "hashtags_30": bank, "keywords": kws, "source": "offline"}
 
@@ -141,38 +141,29 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
         else:
             effective_provider = "gemini"
 
-    prompt = f"""Write the posting kit for one short vertical video. Channel type: {niche}. Same language as the transcript.
+    niche_txt = {"worship": "worship / sermon", "kids": "kids songs", "motivation": "motivation"}.get(niche, "podcast clips")
+    prompt = f"""You are a YouTube Shorts and Instagram Reels growth editor for {niche_txt}. Write the posting kit for ONE vertical clip.
+Language: same as the speech (Hindi speech -> Hinglish in Latin letters; English -> English). Be truthful: never promise what the clip does not show.
+Clip hook: {hook_title}
+Source: {source_title}
 Transcript: {text[:2400]}
-Return ONLY JSON: {{"yt_titles":["x3, <=60 chars, main keyword in first 40 chars, truthful, no ALL CAPS"],
-"ig_hooks":["x3, <=110 chars scroll-stoppers"],"yt_description":"<=700 chars: 1 hook line, 3 bullet takeaways, 1 call to action (NO hashtags)",
-"ig_caption":"<=500 chars (NO hashtags)","hashtags":["exactly 30 lowercase hashtags without # : 10 specific to the topic, 10 niche, 6 long-tail, 4 broad"]}}"""
-
+Rules:
+- yt_titles: 3 options, each <=60 chars. The searchable topic keyword within the first 40 chars. A curiosity gap or bold claim the clip pays off. No ALL CAPS, at most one emoji.
+- yt_description: <=600 chars. Line 1 = hook containing the keyword (it is all viewers see before 'more'). Then 2 short lines on what they will learn. Last line = one question that makes people comment. NO hashtags.
+- ig_hooks: 3 scroll-stoppers <=110 chars. ig_caption: <=450 chars, strong first line, 2-3 short value lines, one save/share/follow call to action. NO hashtags.
+- pinned_comment: one question to start replies, <=140 chars.
+- hashtags: exactly 15, lowercase, no '#', most important first: 4 specific to this clip's topic, 4 for the audience/niche, 3 long-tail phrases, 2 broad, 2 in Hindi/Hinglish if the speech is Hindi. Never use #viral, #fyp, #trending or #follow.
+Return ONLY JSON: {{"yt_titles":[],"ig_hooks":[],"yt_description":"","ig_caption":"","pinned_comment":"","hashtags":[]}}"""
     try:
-        if effective_provider == "gemini":
-            url = GEMINI_POSTKIT_URL_TMPL.format(model=gemini_model, key=effective_key)
-            r = requests.post(url, timeout=35, headers={"x-goog-api-key": effective_key}, json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
-            })
-            r.raise_for_status()
-            cands = r.json().get("candidates", [])
-            txt = cands[0].get("content", {}).get("parts", [{}])[0].get("text", "") if cands else ""
-            source_label = f"gemini ({gemini_model})"
-        else:
-            r = requests.post(URL, timeout=40, headers={"x-api-key": effective_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                              json={"model": anthropic_model, "max_tokens": 1600, "messages": [{"role": "user", "content": prompt}]})
-            r.raise_for_status()
-            txt = "".join(b.get("text", "") for b in r.json().get("content", []))
-            source_label = "claude"
-
-        txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
-        d = json.loads(txt[txt.index("{"): txt.rindex("}") + 1])
+        from app.clipper.viral import llm_json
+        d = llm_json(effective_key, prompt, 45)
+        source_label = "claude" if effective_key.startswith("sk-ant") else "gemini"
         tags, seen = [], set()
         for t in d.get("hashtags", []):
-            c = clean_tag(str(t))
-            if c and c not in seen:
-                seen.add(c); tags.append("#" + c)
-        for t in base["hashtags_30"]:                                  # top up to 30 from the offline bank
+            cl = clean_tag(str(t))
+            if cl and cl not in seen:
+                seen.add(cl); tags.append("#" + cl)
+        for t in base["hashtags_30"]:                                  # top up to 30 from the offline bank (tags field)
             if len(tags) >= 30:
                 break
             if t not in tags:
@@ -180,11 +171,14 @@ Return ONLY JSON: {{"yt_titles":["x3, <=60 chars, main keyword in first 40 chars
         titles = [_fit(str(t), 100) for t in d.get("yt_titles", []) if str(t).strip()][:3]
         hooks = [_fit(str(t), 125) for t in d.get("ig_hooks", []) if str(t).strip()][:3]
         if titles and hooks and d.get("yt_description"):
-            desc = str(d["yt_description"]).strip()[:900] + "\n\n" + " ".join(tags[:15])
-            cap = str(d.get("ig_caption", "")).strip()[:600] + "\n\n" + " ".join(tags[:max(1, ig_limit)])
+            topical = [t for t in tags if t.lower() not in ("#shorts", "#reels")]
+            yt_tags = ["#shorts"] + topical[:4]                        # YouTube shows the first 3 above the title; more dilutes
+            desc = str(d["yt_description"]).strip()[:700] + (f"\n\nFrom: {source_title}" if source_title else "") + "\n\n" + " ".join(yt_tags)
+            cap = str(d.get("ig_caption", "")).strip()[:600] + "\n\n" + " ".join(topical[:max(1, ig_limit)])
             base.update(source=source_label, hashtags_30=tags[:30])
-            base["youtube"].update(titles=titles, description=desc, hashtags_15=tags[:15], tags_field=",".join(t[1:] for t in tags)[:490])
-            base["instagram"].update(hooks=hooks, caption=cap, hashtags_limit=tags[:max(1, ig_limit)])
+            base["youtube"].update(titles=titles, description=desc, hashtags_15=yt_tags, tags_field=",".join(t[1:] for t in topical)[:490],
+                                   pinned_comment=str(d.get("pinned_comment", "")).strip()[:160])
+            base["instagram"].update(hooks=hooks, caption=cap, hashtags_limit=topical[:max(1, ig_limit)])
     except Exception:
         pass                                                          # offline kit stays
     return base

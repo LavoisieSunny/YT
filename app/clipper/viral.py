@@ -470,7 +470,7 @@ def find_moments(words: Sequence[Word], clip_duration: int, max_clips: int, tota
     note = "No AI key set: these are keyword guesses, not judged for interest."
     if api_key:
         try:
-            found = pick_top(scout(api_key, segs, float(clip_duration), max(max_clips * 3, 12), niche_hint), 14)
+            found = pick_top(scout(api_key, segs, float(clip_duration), min(max(max_clips * 3, 12), 10), niche_hint), min(30, max(14, max_clips * 2)))
             found = judge(api_key, found, max_clips) if found else []
             if found:
                 return {"clips": found, "engine": "claude" if api_key.startswith("sk-ant") else "gemini", "note": ""}

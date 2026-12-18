@@ -362,19 +362,24 @@
         status.textContent = m || `Rendering (${Math.round(p)}%)...`;
       }, state.allJob);
 
-      status.textContent = `Done! ${r.count} reel(s) + Word guide saved.`;
+      status.textContent = `Done! ${r.count} reel(s) saved with an upload desk.`;
       resBox.classList.remove('cp-hidden');
       const openFolderBtn = h('button', {
         type: 'button',
         class: 'cp-btn cp-btn-ghost cp-small',
         style: 'margin-top:8px',
-        text: 'Open Folder in Explorer',
-        onclick: () => api('/api/open-file', { method: 'POST', body: JSON.stringify({ filepath: r.first_video || r.docx_path }) }).catch((e) => toast(e.message, true))
+        text: 'Open Folder',
+        onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: r.folder, mode: 'folder' }) }).catch((e) => toast(e.message, true))
+      });
+      const deskBtn = h('button', {
+        type: 'button', class: 'cp-btn cp-btn-primary cp-small', style: 'margin:8px 0 0 8px', text: 'Open Upload Desk',
+        onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: r.folder, mode: 'desk' }) }).catch((e) => toast(e.message, true))
       });
       resBox.append(
-        h('div', { text: `Saved ${r.count} video(s) + All_Reels_Post_Guide.docx to: ${r.folder}` }),
-        openFolderBtn
+        h('div', { text: `Saved ${r.count} video(s) with titles, descriptions and hashtags to: ${r.folder}` }),
+        openFolderBtn, deskBtn
       );
+      loadFolders();
     } catch (e) {
       status.textContent = e.message === 'Cancelled' ? 'Cancelled.' : '';
       if (e.message !== 'Cancelled') showError(e.message);
@@ -384,7 +389,27 @@
     }
   }
 
+  // ---------------------------------------------------------------- podcast folders
+  async function loadFolders() {
+    const box = $('cpFolders');
+    if (!box) return;
+    try {
+      const d = await api('/api/clipper/folders?channel=' + encodeURIComponent(channel()));
+      clear(box);
+      if (!d.folders.length) { box.append(h('div', { class: 'cp-muted', text: 'No finished podcasts yet. Use "Download all" once and they appear here.' })); return; }
+      box.append(h('div', { style: 'font-weight:600;margin:12px 0 6px', text: 'Your podcast folders' }));
+      d.folders.forEach((f) => box.append(h('div', { style: 'display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0' }, [
+        h('span', { text: `${f.name}  (${f.clips} clips)` }),
+        h('span', {}, [
+          h('button', { type: 'button', class: 'cp-btn cp-btn-primary cp-small', text: 'Upload desk', onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: f.path, mode: 'desk' }) }).catch((e) => toast(e.message, true)) }),
+          h('button', { type: 'button', class: 'cp-btn cp-btn-ghost cp-small', style: 'margin-left:6px', text: 'Folder', onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: f.path, mode: 'folder' }) }).catch((e) => toast(e.message, true)) }),
+        ]),
+      ])));
+    } catch (e) { /* folder list is optional */ }
+  }
+
   // ---------------------------------------------------------------- wiring
+  loadFolders();
   $('cpAnalyze').addEventListener('click', startAnalysis);
   if ($('cpDownloadAll')) $('cpDownloadAll').addEventListener('click', downloadAllReels);
   if ($('cpAllCancel')) $('cpAllCancel').addEventListener('click', () => cancelJob(state.allJob));

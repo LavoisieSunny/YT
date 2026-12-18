@@ -126,6 +126,7 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
     api_key = (settings.get("gemini_api_key") or settings.get("anthropic_api_key") or "").strip()
     ig_limit = int(settings.get("ig_hashtag_limit", 5))
     max_clips = 40 if int(max_clips) <= 0 else max(1, min(int(max_clips), 40))
+    clip_duration = 90 if int(clip_duration or 0) <= 0 else int(clip_duration)
 
     jobs.set_running("Reading video info...")
     meta = probe_video_metadata(source)

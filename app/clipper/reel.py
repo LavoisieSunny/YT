@@ -218,6 +218,20 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             if cap_kind != "none":
                 chain.append(f"[{cur}]subtitles={ass.name}[v_sub]")
                 cur = "v_sub"
+            # ---- channel logo, faint, in a corner (Settings -> Logo)
+            logo_idx = None
+            lcfg = get_settings()
+            lp = Path(str(lcfg.get("logo_path") or "").strip().strip('"'))
+            if lp.is_file() and lp.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                logo_idx = 1 + (1 if is_broll_pip and broll_file else 0) + len(card_files) + len(footage)
+                op = max(5, min(100, int(lcfg.get("logo_opacity") or 22))) / 100
+                lw = int(OW * max(6, min(40, int(lcfg.get("logo_scale") or 14))) / 100) // 2 * 2
+                m = int(OW * 0.04)
+                pos = {"top_left": f"x={m}:y={m}", "bottom_left": f"x={m}:y=H-h-{m}", "bottom_right": f"x=W-w-{m}:y=H-h-{m}"}.get(
+                    str(lcfg.get("logo_position")), f"x=W-w-{m}:y={m}")
+                chain.append(f"[{logo_idx}:v]format=rgba,scale={lw}:-1,colorchannelmixer=aa={op:.2f}[lg]")
+                chain.append(f"[{cur}][lg]overlay={pos}[v_logo]")
+                cur = "v_logo"
             # ---- sleek animated progress bar across the reel
             bar_y = (TOP - 4) if split else (OH - 10)
             chain.append(f"[{cur}]drawbox=x=0:y={bar_y}:w='iw*t/{duration:.2f}':h=6:color=0xf59e0b@0.95:t=fill[vout]")
@@ -237,6 +251,8 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
             for n_card, clip in footage.items():
                 length = card_files[n_card][2] - card_files[n_card][1]
                 args += ["-stream_loop", "-1", "-t", f"{length:.2f}", "-i", str(clip.resolve())]
+            if logo_idx is not None:
+                args += ["-loop", "1", "-t", f"{duration:.2f}", "-i", str(lp.resolve())]
             args += ["-filter_complex", ";".join(chain), "-map", final_map, "-map", "0:a:0?", "-t", f"{duration:.2f}",
                      "-c:v", "libx264", "-preset", "ultrafast" if draft else "veryfast", "-crf", "30" if draft else "20",
                      "-pix_fmt", "yuv420p", "-r", str(FPS), *audio, "-movflags", "+faststart", "-threads", str(ffmpeg_threads()), str(out_path.resolve())]

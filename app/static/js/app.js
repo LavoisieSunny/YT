@@ -2029,6 +2029,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnSaveRadarApiKey = document.getElementById('btnSaveRadarApiKey');
   const geminiKeyInput = document.getElementById('geminiKeyInput');
   const pexelsKeyInput = document.getElementById('pexelsKeyInput');
+  const logoPathInput = document.getElementById('logoPathInput');
+  const logoPositionSelect = document.getElementById('logoPositionSelect');
+  const logoOpacityInput = document.getElementById('logoOpacityInput');
   const geminiModelSelect = document.getElementById('geminiModelSelect');
   const anthropicKeyInput = document.getElementById('anthropicKeyInput');
   const igLimitInput = document.getElementById('igLimitInput');
@@ -2057,6 +2060,9 @@ document.addEventListener('DOMContentLoaded', () => {
             geminiKeyInput.value = "";
           }
         }
+        if (logoPathInput) { logoPathInput.value = s.logo_path || ''; }
+        if (logoPositionSelect && s.logo_position) { logoPositionSelect.value = s.logo_position; }
+        if (logoOpacityInput && s.logo_opacity) { logoOpacityInput.value = s.logo_opacity; }
         if (pexelsKeyInput && s.pexels_api_key_set) {
           pexelsKeyInput.placeholder = "Saved ✓ (enter new to update)";
           pexelsKeyInput.value = "";
@@ -2115,6 +2121,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (geminiKeyInput && geminiKeyInput.value.trim()) {
         payload.gemini_api_key = geminiKeyInput.value.trim();
       }
+      if (logoPathInput) { payload.logo_path = logoPathInput.value.trim().replace(/^"|"$/g, ''); }
+      if (logoPositionSelect) { payload.logo_position = logoPositionSelect.value; }
+      if (logoOpacityInput && logoOpacityInput.value) { payload.logo_opacity = parseInt(logoOpacityInput.value, 10); }
       if (pexelsKeyInput && pexelsKeyInput.value.trim()) {
         payload.pexels_api_key = pexelsKeyInput.value.trim();
       }

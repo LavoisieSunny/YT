@@ -245,8 +245,8 @@ class CreateKidsVideoRequest(BaseModel):
 
 class AnalyzeClipperRequest(BaseModel):
     video_source: str
-    clip_duration: int = 45
-    max_clips: int = 6
+    clip_duration: int = 0          # 0 = any natural length (up to 90 s)
+    max_clips: int = 0              # 0 = every strong moment
     channel: str = ""
     language: str = ""            # "" = auto-detect (en, hi, ...)
     mode: str = "transcript"      # "transcript" (reads the content) | "energy" (old loudness-only fallback)
@@ -1271,6 +1271,35 @@ def api_clipper_render(req: RenderClipperRequest):
     return {"job_id": jobs.submit(work, "Reel render")} if req.background else work()
 
 
+@app.get("/api/clipper/folders")
+def api_clipper_folders(channel: str = ""):
+    base = get_download_dir(channel)
+    found = []
+    for d in base.iterdir():
+        if d.is_dir() and (d / "UPLOAD_DESK.html").exists():
+            found.append({"name": d.name, "path": str(d), "clips": sum(1 for _ in d.glob("*/*.mp4")), "modified": int(d.stat().st_mtime)})
+    return {"folders": sorted(found, key=lambda f: f["modified"], reverse=True)[:30]}
+
+
+class OpenDeskRequest(BaseModel):
+    folder: str
+    mode: str = "desk"
+
+
+@app.post("/api/clipper/open-desk")
+def api_open_desk(req: OpenDeskRequest):
+    p = Path(req.folder).expanduser().resolve()
+    base = get_download_dir().resolve()
+    if not (p == base or base in p.parents) or not p.is_dir():
+        raise HTTPException(status_code=403, detail="Folder is outside the download folder")
+    if req.mode == "folder":
+        _reveal(p, select=False)
+    else:
+        import webbrowser
+        webbrowser.open((p / "UPLOAD_DESK.html").as_uri())
+    return {"status": "opened"}
+
+
 @app.post("/api/clipper/download-all")
 def api_clipper_download_all(req: DownloadAllClipsRequest):
     if not req.clips:
@@ -1297,7 +1326,9 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
                 raise RuntimeError("Cancelled")
             hook = str(c.get("hook_title") or f"Reel {idx}").strip()
             slug = re.sub(r'[\\/*?:"<>|\s]+', "_", hook)[:45].strip("_") or f"reel_{idx}"
-            target_mp4 = out_dir / f"{idx:02d}_{slug}.mp4"
+            clip_dir = out_dir / f"{idx:02d}_{slug}"
+            clip_dir.mkdir(parents=True, exist_ok=True)
+            target_mp4 = clip_dir / f"{slug}.mp4"
             existing = str(c.get("rendered_filepath") or "")
             if existing and os.path.exists(existing) and "draft_" not in existing:
                 jobs.message(f"Copying already-rendered reel {idx}/{n_clips}...")
@@ -1331,7 +1362,7 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
             _history("clipper", hook or target_mp4.name, "AI Shorts Clipper (Batch)",
                      "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600",
                      "mp4_9x16_reel", target_mp4, source)
-            rendered_entries.append((idx, target_mp4.name, c))
+            rendered_entries.append((idx, f"{clip_dir.name}/{target_mp4.name}", c))
 
         jobs.message("Writing Word upload guide (.docx)...")
         doc = Document()
@@ -1383,11 +1414,14 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
 
         docx_path = out_dir / "All_Reels_Post_Guide.docx"
         doc.save(str(docx_path))
+        from app.clipper.uploadpack import write_pack
+        desk = write_pack(out_dir, rendered_entries, req.video_title or folder_name, source, creator)
         jobs.report_fraction(1.0)
         return {
             "status": "success",
             "folder": str(out_dir),
             "docx_path": str(docx_path),
+            "desk_path": str(desk),
             "first_video": str(out_dir / rendered_entries[0][1]) if rendered_entries else "",
             "count": len(rendered_entries),
             "files": [fn for _, fn, _ in rendered_entries],

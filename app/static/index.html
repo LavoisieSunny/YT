@@ -957,10 +957,10 @@
         </div>
         <div class="cp-options">
           <label>Clip length
-            <select id="cpLength"><option value="30">up to 30 sec</option><option value="45" selected>up to 45 sec</option><option value="60">up to 60 sec</option><option value="90">up to 90 sec</option></select>
+            <select id="cpLength"><option value="0" selected>Any (natural length, up to 90 sec)</option><option value="30">up to 30 sec</option><option value="45">up to 45 sec</option><option value="60">up to 60 sec</option><option value="90">up to 90 sec</option></select>
           </label>
           <label>Moments
-            <select id="cpCount"><option value="3">Top 3</option><option value="5" selected>Top 5</option><option value="8">Top 8</option><option value="12">Top 12</option><option value="15">Top 15</option><option value="0">Any (All top picks)</option></select>
+            <select id="cpCount"><option value="3">Top 3</option><option value="5">Top 5</option><option value="8">Top 8</option><option value="12">Top 12</option><option value="15">Top 15</option><option value="0" selected>Any (every strong moment)</option></select>
           </label>
           <label>Language
             <select id="cpLang"><option value="">Auto-detect</option><option value="en">English</option><option value="hi">Hindi</option></select>
@@ -1002,6 +1002,7 @@
           <div class="cp-bar cp-hidden" id="cpAllBar"><span id="cpAllFill"></span></div>
           <div class="cp-render-status" id="cpAllStatus" aria-live="polite"></div>
           <div id="cpAllResult" class="cp-result cp-hidden"></div>
+          <div id="cpFolders"></div>
         </div>
       </div>
     </section>
@@ -1106,6 +1107,14 @@
           <div style="display: flex; flex-direction: column; gap: 4px;">
             <label style="font-size: 10px; color: var(--text-secondary); font-weight: 600;">Pexels API Key (Free, stock footage for Shorts)</label>
             <input type="password" id="pexelsKeyInput" placeholder="from pexels.com/api or .env" style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; font-family: var(--font-mono); width: 190px;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label style="font-size: 10px; color: var(--text-secondary); font-weight: 600;">Channel logo (PNG, shown faintly on every reel)</label>
+            <div style="display:flex;gap:6px;">
+              <input type="text" id="logoPathInput" placeholder="C:\path\to\logo.png" style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; width: 210px;">
+              <select id="logoPositionSelect" style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px;"><option value="top_right">Top right</option><option value="top_left">Top left</option><option value="bottom_right">Bottom right</option><option value="bottom_left">Bottom left</option></select>
+              <input type="number" id="logoOpacityInput" min="5" max="100" value="22" title="Opacity %" style="padding: 7px 12px; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; color: var(--text-primary); font-size: 12px; width: 64px;">
+            </div>
           </div>
           <div style="display: flex; flex-direction: column; gap: 4px;">
             <label style="font-size: 10px; color: var(--text-secondary); font-weight: 600;">Gemini Model</label>
