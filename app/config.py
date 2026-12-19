@@ -5,6 +5,7 @@ import re
 import sys
 import threading
 from pathlib import Path
+from app.utils.safejson import read_json
 
 APP_DIR = Path(__file__).resolve().parent
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -70,6 +71,8 @@ _SETTINGS_SCHEMA = {
     "youtube_api_key": (str, ""),
     "pexels_api_key": (str, ""),
     "song_api_url": (str, ""),
+    "agent_token": (str, ""),
+    "agent_hourly_limit": (int, 10),
     "logo_path": (str, ""),
     "logo_opacity": (int, 22),
     "logo_position": (str, "top_right"),
@@ -112,18 +115,16 @@ def _load_dotenv() -> dict:
     return res
 
 
+def _stored_settings() -> dict:
+    """Only what is in settings.json (valid keys and types). A corrupt file is moved aside, never wiped."""
+    stored = read_json(SETTINGS_FILE, {}, dict)
+    return {k: v for k, v in stored.items() if k in _SETTINGS_SCHEMA and isinstance(v, _SETTINGS_SCHEMA[k][0])}
+
+
 def get_settings() -> dict:
     settings = {k: copy.deepcopy(v[1]) for k, v in _SETTINGS_SCHEMA.items()}
     with _io_lock:
-        if SETTINGS_FILE.exists():
-            try:
-                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                    stored = json.load(f)
-                for k, v in stored.items():
-                    if k in _SETTINGS_SCHEMA and isinstance(v, _SETTINGS_SCHEMA[k][0]):
-                        settings[k] = v
-            except Exception:
-                pass
+        settings.update(_stored_settings())
 
     # Allow .env file or OS environment variables to populate settings
     dotenv_vals = _load_dotenv()
@@ -146,7 +147,10 @@ def get_settings() -> dict:
 
 
 def save_settings(new_values: dict) -> dict:
-    current = get_settings()
+    # Start from the saved file only: values that come from .env or the OS environment must not be copied into settings.json.
+    with _io_lock:
+        current = {k: copy.deepcopy(v[1]) for k, v in _SETTINGS_SCHEMA.items()}
+        current.update(_stored_settings())
     for k, v in (new_values or {}).items():
         if k not in _SETTINGS_SCHEMA:
             continue                                    # ignore unknown keys instead of storing junk
@@ -166,19 +170,12 @@ def save_settings(new_values: dict) -> dict:
         current[k] = v
     with _io_lock:
         _atomic_write_json(SETTINGS_FILE, current)
-    return current
+    return get_settings()
 
 
 def get_history() -> list:
     with _io_lock:
-        if HISTORY_FILE.exists():
-            try:
-                with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                return data if isinstance(data, list) else []
-            except Exception:
-                return []
-    return []
+        return read_json(HISTORY_FILE, [], list)
 
 
 def add_to_history(item: dict) -> None:

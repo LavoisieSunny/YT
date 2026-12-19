@@ -2,6 +2,7 @@
 Worship lyric video generator: LRC parser, ASS generator, and video burner.
 """
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -45,7 +46,9 @@ def to_events(timed: List[Dict], total: float, min_show: float = 1.2, tail: floa
 def burn_lyrics(video_in: str, events: List[Tuple[float, float, str]], out: str, width: int, height: int) -> str:
     temp = get_temp_dir(BASE_DIR)
     ass = temp / f"lyr_{int(time.time() * 1000)}.ass"
-    write_ass_events(ass, events, width, height, font_size=int(height * 0.045), primary_hex="#FFFFFF", margin_v=int(height * 0.12))
+    hindi = any("\u0900" <= ch <= "\u097F" for _, _, t in events for ch in t)       # Arial has no Devanagari: name a font that does
+    font = ("Nirmala UI" if sys.platform == "win32" else "Noto Sans Devanagari") if hindi else None
+    write_ass_events(ass, events, width, height, font_size=int(height * 0.045), primary_hex="#FFFFFF", margin_v=int(height * 0.12), font_name=font)
     dur = probe_duration(video_in)
     try:
         run_ffmpeg([

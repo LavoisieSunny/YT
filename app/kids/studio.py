@@ -24,7 +24,7 @@ from app.kids.rhyme_maker import make_music, mix_song
 from app.metadata.postkit import build_postkit_ai
 from app.safety import BLOCK
 from app.utils.branding import add_logo
-from app.utils.ffmpeg_utils import probe_duration, run_ffmpeg
+from app.utils.ffmpeg_utils import find_devanagari_font, probe_duration, run_ffmpeg
 from app.utils.names import safe_name
 from app.video_studio.engine import assemble_kids_rhyme_video, generate_kids_scene_image
 
@@ -303,7 +303,8 @@ def _run(pod: Path, m: Dict) -> None:
     jobs.report_fraction(1.0)
 
 
-def create_project(reference: str, topic: str, lang: str, n_verses: int, aspect: str, reels: int, out_dir: Path, work_root: Path) -> Dict:
+def create_project(reference: str, topic: str, lang: str, n_verses: int, aspect: str, reels: int, out_dir: Path, work_root: Path,
+                   caption_script: str = "devanagari") -> Dict:
     topic = (topic or "").strip()
     ref = reference.strip().strip('"')
     if (not topic and not ref) or BLOCK.search(topic):
@@ -330,8 +331,10 @@ def create_project(reference: str, topic: str, lang: str, n_verses: int, aspect:
         _step(2)
         plan = plan_song(profile, topic, lang, max(1, min(4, n_verses)), ref_title)
         tl = build_timeline(plan)
+        # Hindi captions: real Devanagari when the computer has a font for it (Windows: Nirmala UI), otherwise Roman letters
+        deva = caption_script == "devanagari" and lang == "hi" and bool(find_devanagari_font())
         for x in tl:
-            x["caption"] = devanagari_to_hinglish(x["line"])
+            x["caption"] = x["line"] if (deva or lang != "hi") else devanagari_to_hinglish(x["line"])
         title = safe_name(plan.get("title") or topic or ref_title, 60, "Kids Rhyme")
         pod = out_dir / title
         if pod.exists():
@@ -340,7 +343,8 @@ def create_project(reference: str, topic: str, lang: str, n_verses: int, aspect:
         slot = plan["beats_per_line"] * 60.0 / profile["bpm"]
         m = {"id": pod.name, "title": title, "created": int(time.time()), "status": "running", "done": ["learn", "write"],
              "profile": profile, "plan": plan, "timeline": tl, "slot": slot,
-             "inputs": {"reference": ref, "topic": topic, "lang": lang, "verses": n_verses, "aspect": aspect, "reels": reels}, "reels": []}
+             "inputs": {"reference": ref, "topic": topic, "lang": lang, "verses": n_verses, "aspect": aspect, "reels": reels,
+                    "caption_script": "devanagari" if deva else "hinglish"}, "reels": []}
         _save(pod, m)
         _run(pod, m)
         return {**m, "folder": str(pod)}

@@ -14,6 +14,23 @@ from typing import Dict, List, Optional
 import requests
 
 API = "https://www.googleapis.com/youtube/v3"
+_HINTS = {"quotaExceeded": "Today's free YouTube quota is used up (it resets at midnight Pacific time).",
+          "keyInvalid": "The YouTube API key is not valid.", "accessNotConfigured": "Enable 'YouTube Data API v3' for this key in Google Cloud Console.",
+          "ipRefererBlocked": "This key is restricted to other websites or IPs; remove the restriction."}
+
+
+def _get(url: str, params: Dict) -> requests.Response:
+    """GET that never puts the API key into an error message (requests' own errors quote the full URL, key included)."""
+    r = requests.get(url, params=params, timeout=15)
+    if r.status_code >= 400:
+        reason = ""
+        try:
+            e = r.json().get("error", {})
+            reason = (e.get("errors") or [{}])[0].get("reason") or e.get("status", "")
+        except Exception:
+            pass
+        raise RuntimeError(f"YouTube API error {r.status_code}" + (f" ({reason})" if reason else "") + ". " + _HINTS.get(reason, ""))
+    return r
 CACHE_TTL = 3600
 
 
@@ -81,17 +98,15 @@ def search_radar(api_key: str, query: str, region: str = "IN", hours: int = 72, 
          "regionCode": region, "maxResults": min(max_results, 50)}
     if shorts_only:
         p["videoDuration"] = "short"          # API 'short' = under 4 min
-    r = requests.get(f"{API}/search", params=p, timeout=15); r.raise_for_status()
+    r = _get(f"{API}/search", p)
     ids = [i["id"]["videoId"] for i in r.json().get("items", [])]
     if not ids:
         return []
 
-    r = requests.get(f"{API}/videos", params={"key": api_key, "id": ",".join(ids),
-                     "part": "snippet,statistics,contentDetails"}, timeout=15); r.raise_for_status()
+    r = _get(f"{API}/videos", {"key": api_key, "id": ",".join(ids), "part": "snippet,statistics,contentDetails"})
     vids = r.json().get("items", [])
     chan_ids = list({v["snippet"]["channelId"] for v in vids})
-    r = requests.get(f"{API}/channels", params={"key": api_key, "id": ",".join(chan_ids), "part": "statistics"}, timeout=15)
-    r.raise_for_status()
+    r = _get(f"{API}/channels", {"key": api_key, "id": ",".join(chan_ids), "part": "statistics"})
     subs = {c["id"]: int(c["statistics"].get("subscriberCount", 0) or 0) for c in r.json().get("items", [])}
 
     items = []

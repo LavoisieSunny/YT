@@ -13,18 +13,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from app.config import DATA_DIR
+from app.utils.safejson import read_json
 
 POSTS_FILE = DATA_DIR / "posts.json"
 _lock = threading.Lock()
 
 
 def _read_posts() -> List[Dict[str, Any]]:
-    if not POSTS_FILE.exists():
-        return []
-    try:
-        return json.loads(POSTS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return []
+    return read_json(POSTS_FILE, [], list)
 
 
 def _write_posts(posts: List[Dict[str, Any]]) -> None:

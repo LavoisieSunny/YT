@@ -39,7 +39,8 @@
   const verses = mk([['2', '2 verses (about 1 min)'], ['3', '3 verses (about 1.5 min)'], ['4', '4 verses (about 2 min)']], '3');
   const reels = mk([['2', '2 reels'], ['3', '3 reels']], '3');
   const aspect = mk([['16:9', 'Wide (YouTube)'], ['9:16', 'Vertical']], '16:9');
-  const more = el('details', {}, [el('summary', { textContent: 'More options' }), el('div', { className: 'row', style: 'margin-top:8px' }, [verses, reels, aspect])]);
+  const script = mk([['devanagari', 'Hindi captions: Devanagari'], ['hinglish', 'Hindi captions: Roman letters']], 'devanagari');
+  const more = el('details', {}, [el('summary', { textContent: 'More options' }), el('div', { className: 'row', style: 'margin-top:8px' }, [verses, reels, aspect, script])]);
   const go = el('button', { type: 'button', className: 'primary', textContent: 'Create video and reels' });
   const bar = el('div', { className: 'bar', hidden: true }, [el('i')]);
   const steps = el('div', { className: 'steps', hidden: true }, STEPS.map((t) => el('div', { textContent: t })));
@@ -100,6 +101,6 @@
     go.disabled = false;
     refresh();
   };
-  go.onclick = () => run(() => api('/api/kids/studio', { reference: ref.value, topic: topic.value, lang, verses: +verses.value, reels: +reels.value, aspect_ratio: aspect.value }));
+  go.onclick = () => run(() => api('/api/kids/studio', { reference: ref.value, topic: topic.value, lang, verses: +verses.value, reels: +reels.value, aspect_ratio: aspect.value, caption_script: script.value }));
   refresh();
 })();

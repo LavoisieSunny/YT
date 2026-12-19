@@ -12,6 +12,7 @@ import yt_dlp
 
 from app.config import get_settings, add_to_history, get_download_dir, CACHE_DIR
 from app.utils.ffmpeg_utils import heavy_job, ffmpeg_available
+from app.utils.names import safe_name
 
 logger = logging.getLogger("downloader")
 logger.setLevel(logging.INFO)
@@ -50,8 +51,7 @@ def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
     return ACTIVE_JOBS.get(job_id)
 
 def clean_filename(name: str) -> str:
-    cleaned = re.sub(r'[\\/*?:"<>|]', "", name).strip()
-    return cleaned if cleaned else "media_file"
+    return safe_name(name, 150, "media_file")
 
 def detect_platform_and_kind(url: str) -> Dict[str, str]:
     """
@@ -386,7 +386,7 @@ def start_download_job(url: str, format_id: str, custom_download_dir: Optional[s
             "id": job_id,
             "url": url,
             "format_id": format_id,
-            "status": "starting",
+            "status": "queued",
             "progress": 0,
             "speed": "0 KB/s",
             "eta": "--:--",

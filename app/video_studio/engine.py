@@ -15,7 +15,7 @@ from app import jobs
 from app.safety import check_kids_prompt
 from app.utils.sync_tools import scene_durations
 from app.utils.ffmpeg_utils import (
-    FFmpegError, run_ffmpeg, heavy_job, probe_duration, ffmpeg_threads, find_font,
+    FFmpegError, run_ffmpeg, heavy_job, probe_duration, ffmpeg_threads, find_font, find_font_for,
     filter_path, strip_emoji, wrap_text, write_text_file, safe_unlink, probe,
 )
 
@@ -546,7 +546,7 @@ def create_kids_motion_clip(image_path: str, duration: float, motion_type: str, 
         color, border = _KIDS_COLORS.get(subtitle_style, _KIDS_COLORS["bubbly_yellow"])
         y = "h-th-300" if portrait else "h-th-90"
         sub_filter = (
-            f"drawtext=fontfile='{filter_path(find_font())}':textfile='{filter_path(txt_file)}':reload=0:expansion=none:"
+            f"drawtext=fontfile='{filter_path(find_font_for(clean))}':textfile='{filter_path(txt_file)}':reload=0:expansion=none:"
             f"fontsize={font_size}:fontcolor={color}:borderw=6:bordercolor={border}:line_spacing=10:"
             f"x=(w-text_w)/2:y={y}"
         )

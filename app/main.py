@@ -1,9 +1,11 @@
 import collections
 import functools
 import json
+import hmac
 import logging
 import mimetypes
 import os
+import threading
 import re
 import shutil
 import subprocess
@@ -12,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Header, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -34,6 +36,7 @@ from app.thumbnail import make_thumbnail, pick_best_timestamp
 from app.trends.radar import autocomplete, search_radar
 from app import jobs, projects, tracker, ytdlp_updater
 from app.config import (
+    DATA_DIR,
     BASE_DIR, BUNDLE_DIR, CACHE_DIR, add_to_history, get_download_dir, get_history, get_settings, save_settings,
 )
 from app.downloader.engine import fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
@@ -509,7 +512,7 @@ def api_history():
 @app.get("/api/settings")
 def api_get_settings():
     s = get_settings()
-    for k in ("youtube_api_key", "anthropic_api_key", "gemini_api_key", "pexels_api_key"):
+    for k in ("youtube_api_key", "anthropic_api_key", "gemini_api_key", "pexels_api_key", "agent_token"):
         s[k + "_set"] = bool(s.get(k))
         s[k] = ""
     return s
@@ -518,7 +521,8 @@ def api_get_settings():
 @app.post("/api/settings")
 def api_save_settings(req: dict):
     try:
-        return {"status": "saved", "settings": save_settings(req)}
+        save_settings(req)
+        return {"status": "saved", "settings": api_get_settings()}      # same masked view as GET: keys never travel back
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1053,6 +1057,7 @@ class KidsStudioRequest(BaseModel):
     verses: int = 3
     aspect_ratio: str = "16:9"
     reels: int = 3                      # vertical reels cut from every video (2-3 by default)
+    caption_script: str = "devanagari"  # Hindi captions: "devanagari" or "hinglish"
 
 
 def _kids_root() -> Path:
@@ -1069,7 +1074,7 @@ def _kids_view(m: Dict[str, Any]) -> Dict[str, Any]:
 def api_kids_studio(req: KidsStudioRequest):
     def work():
         ensure_disk(_kids_root(), 3.0)
-        m = create_project(req.reference, req.topic, req.lang, req.verses, req.aspect_ratio, req.reels, _kids_root(), get_temp_dir(BASE_DIR))
+        m = create_project(req.reference, req.topic, req.lang, req.verses, req.aspect_ratio, req.reels, _kids_root(), get_temp_dir(BASE_DIR), req.caption_script)
         full = Path(m["folder"]) / m["full_video"]
         _history("kids_video", full.name, "Kids Rhyme Studio", "", f"mp4_kids_{req.aspect_ratio}", full, "local://kids-rhyme-studio")
         return _kids_view(m)
@@ -1090,9 +1095,38 @@ def api_kids_project(pid: str):
     return _kids_view({**load_project(str(folder)), "folder": str(folder)})
 
 
+_AGENT_COSTLY = {"kids_create_project", "kids_recut_reels", "kids_resume_project", "clipper_analyze", "clipper_download_all"}
+_agent_calls: "collections.deque[float]" = collections.deque()
+_agent_lock = threading.Lock()
+
+
+def _agent_guard(name: str, token: str) -> None:
+    """Optional AGENT_TOKEN (header X-Agent-Token), an hourly cap on costly tools, and a call log."""
+    s = get_settings()
+    need = (s.get("agent_token") or "").strip()
+    if need and not hmac.compare_digest(token or "", need):
+        raise HTTPException(401, "Missing or wrong X-Agent-Token")
+    now = time.time()
+    with _agent_lock:
+        if name in _AGENT_COSTLY:
+            while _agent_calls and now - _agent_calls[0] > 3600:
+                _agent_calls.popleft()
+            limit = max(1, int(s.get("agent_hourly_limit") or 10))
+            if len(_agent_calls) >= limit:
+                raise HTTPException(429, f"Hourly limit of {limit} costly tool calls reached. Raise agent_hourly_limit in .env if intended.")
+            _agent_calls.append(now)
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with open(DATA_DIR / "agent_calls.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {name}\n")
+        except OSError:
+            pass
+
+
 @app.get("/api/agent/tools")
-def api_agent_tools():
+def api_agent_tools(x_agent_token: str = Header(default="")):
     from app.agent_tools import list_tools
+    _agent_guard("list_tools", x_agent_token)
     return {"tools": list_tools()}
 
 
@@ -1102,8 +1136,9 @@ class AgentCall(BaseModel):
 
 
 @app.post("/api/agent/call")
-def api_agent_call(req: AgentCall):
+def api_agent_call(req: AgentCall, x_agent_token: str = Header(default="")):
     from app.agent_tools import call_tool
+    _agent_guard(req.name, x_agent_token)
     try:
         return call_tool(req.name, req.args)
     except (ValueError, KeyError) as e:

@@ -230,6 +230,29 @@ def find_font() -> str:
     raise FFmpegError("No bold TTF font found for text overlays. Set the REELCRAFT_FONT environment variable to a .ttf path.")
 
 
+_DEVANAGARI_FONTS = [
+    os.environ.get("REELCRAFT_DEVANAGARI_FONT", ""),
+    "C:/Windows/Fonts/NirmalaB.ttf", "C:/Windows/Fonts/Nirmala.ttf", "C:/Windows/Fonts/mangalb.ttf",
+    "/System/Library/Fonts/Supplemental/DevanagariMT.ttc", "/Library/Fonts/Devanagari Sangam MN.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
+]
+
+
+def find_devanagari_font() -> Optional[str]:
+    """A font that really contains Devanagari (Windows: Nirmala UI / Mangal), or None."""
+    for c in _DEVANAGARI_FONTS:
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def find_font_for(text: str) -> str:
+    """Font for a caption: a Devanagari font when the text has Devanagari, otherwise the normal bold font."""
+    if any("\u0900" <= ch <= "\u097F" for ch in text or ""):
+        return find_devanagari_font() or find_font()
+    return find_font()
+
+
 def ass_font_name() -> str:
     if IS_WIN or IS_MAC:
         return "Arial"

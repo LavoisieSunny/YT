@@ -67,10 +67,11 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "reference": {"type": "string", "description": "YouTube link or audio file to learn tempo, pauses and mood from (optional)"},
             "topic": {"type": "string", "description": "What the rhyme is about (optional if a reference is given)"},
             "lang": {"type": "string", "enum": ["hi", "en"]}, "verses": {"type": "integer", "minimum": 1, "maximum": 4},
-            "reels": {"type": "integer", "minimum": 1, "maximum": 5}, "aspect_ratio": {"type": "string", "enum": ["16:9", "9:16"]}}},
+            "reels": {"type": "integer", "minimum": 1, "maximum": 5}, "aspect_ratio": {"type": "string", "enum": ["16:9", "9:16"]},
+            "caption_script": {"type": "string", "enum": ["devanagari", "hinglish"], "description": "Hindi captions in Devanagari or Roman letters"}}},
         "run": lambda a: {"job_id": jobs.submit(lambda: studio.create_project(
             a.get("reference", ""), a.get("topic", ""), a.get("lang", "hi"), int(a.get("verses", 3)), a.get("aspect_ratio", "16:9"),
-            int(a.get("reels", 3)), _root(), _work()), "Kids rhyme studio")}},
+            int(a.get("reels", 3)), _root(), _work(), a.get("caption_script", "devanagari")), "Kids rhyme studio")}},
     "kids_list_projects": {
         "description": "List finished kids rhyme projects (newest first).", "input_schema": {"type": "object", "properties": {}},
         "run": lambda a: {"projects": studio.list_projects(_root())}},
