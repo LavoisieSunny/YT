@@ -25,7 +25,7 @@ from pathlib import Path
 
 import gradio as gr
 import numpy as np
-import soundfile as sf
+import soundfile as sf  # type: ignore[import-not-found]
 import torch
 
 SEED_VC_DIR = Path("/content/seed-vc")
@@ -75,7 +75,7 @@ def _run_seed_vc(src_vocals: str, ref_voice: str, out_dir: Path, pitch_shift: in
 
 def _run_musicgen_melody(ref_instrumental: str, style_prompt: str, out_wav: Path) -> str:
     """Generates brand-new background instruments conditioned on the original song's melody."""
-    import librosa
+    import librosa  # type: ignore[import-not-found]
     from transformers import AutoProcessor, MusicgenMelodyForConditionalGeneration
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
