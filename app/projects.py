@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from app.utils.safejson import read_json
 from app.config import BASE_DIR, DATA_DIR, get_download_dir
 
 PROJECTS = DATA_DIR / "projects"
@@ -69,7 +70,9 @@ def load_project(pid: str) -> Dict:
     p_file = PROJECTS / f"{pid}.json"
     if not p_file.exists():
         raise FileNotFoundError(f"Project {pid} not found")
-    d = json.loads(p_file.read_text(encoding="utf-8"))
+    d = read_json(p_file, None, dict)
+    if d is None:
+        raise FileNotFoundError(f"Project {pid} is damaged (a copy was kept next to it)")
     d["missing"] = [p for p in d.get("state", {}).get("images", []) if not Path(p).exists()]
     return d
 

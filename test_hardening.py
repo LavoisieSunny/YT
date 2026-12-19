@@ -88,6 +88,55 @@ try:
     codes = [c.post("/api/agent/call", headers=h, json={"name": "kids_resume_project", "args": {"id": "nope"}}).status_code for _ in range(3)]
     check("agent: costly tools capped per hour (2 allowed, 3rd -> 429)", codes[2] == 429 and codes[0] != 429)
     check("agent: calls are logged", "kids_resume_project" in (tmp / "agent_calls.log").read_text(encoding="utf-8"))
+
+    # ---- round 3: cancel, damaged project, radar cache, voice-swap notice
+    import app.downloader.engine as de
+    de.ACTIVE_JOBS["j1"] = {"id": "j1", "status": "queued", "progress": 0}
+    check("download: a queued job can be cancelled", de.cancel_job("j1") is True and de.ACTIVE_JOBS["j1"]["cancel"] is True)
+    ran = []
+    de._execute_download = lambda *a: ran.append(a)
+    de._queued_download("j1", "u", "f", tmp)
+    check("download: cancelled while queued -> never starts, status 'cancelled'", de.ACTIVE_JOBS["j1"]["status"] == "cancelled" and not ran)
+    check("download: finished jobs cannot be cancelled", de.cancel_job("j1") is False and de.cancel_job("missing") is False)
+    try:
+        de._raise_if_cancelled({"cancel": True}); hook_ok = False
+    except de.DownloadCancelled:
+        hook_ok = True
+    check("download: progress hook stops yt-dlp when cancelled", hook_ok)
+    de.ACTIVE_JOBS["j2"] = {"id": "j2", "status": "downloading", "progress": 10}
+    c2 = TestClient(m.app, base_url="http://127.0.0.1:8000") if "TestClient" in dir() else None
+    from fastapi.testclient import TestClient as TC
+    c2 = TC(m.app, base_url="http://127.0.0.1:8000")
+    check("download: cancel endpoint works, unknown id -> 404", c2.post("/api/download/j2/cancel").json() == {"cancelled": True} and c2.post("/api/download/zzz/cancel").status_code == 404)
+
+    import app.projects as pj
+    pj.PROJECTS = tmp / "projects"; pj.PROJECTS.mkdir()
+    (pj.PROJECTS / "bad.json").write_text("{oops", encoding="utf-8")
+    try:
+        pj.load_project("bad"); msg = ""
+    except FileNotFoundError as e:
+        msg = str(e)
+    check("projects: damaged file -> clear message and a kept copy, not a crash", "damaged" in msg and list(pj.PROJECTS.glob("bad.json.corrupt-*")))
+
+    import app.trends.radar as rd
+    cf = tmp / "radar_cache.json"; cf.write_text("{nope", encoding="utf-8")
+    class OK:
+        status_code = 200
+        def __init__(self, body): self.body = body
+        def json(self): return self.body
+    def fake_get(url, params=None, timeout=0):
+        if url.endswith("/search"):
+            return OK({"items": [{"id": {"videoId": "v1"}}]})
+        if url.endswith("/videos"):
+            return OK({"items": [{"id": "v1", "snippet": {"title": "t", "channelTitle": "c", "channelId": "ch", "publishedAt": "2026-12-01T00:00:00Z", "thumbnails": {}},
+                                  "statistics": {"viewCount": "10"}, "contentDetails": {"duration": "PT30S"}}]})
+        return OK({"items": [{"id": "ch", "statistics": {"subscriberCount": "100"}}]})
+    rd.requests.get = fake_get
+    r1 = rd.search_radar("k", "q", cache_dir=tmp)
+    check("radar: damaged cache file is set aside and rebuilt atomically", bool(r1) and json.loads(cf.read_text(encoding="utf-8")) and list(tmp.glob("radar_cache.json.corrupt-*")) and not list(tmp.glob("*.tmp")))
+
+    check("voice swap: real swap has no notice, fallbacks explain themselves",
+          m._voice_swap_notice("colab_seedvc") == "" and "not a new singer" in m._voice_swap_notice("local_demucs") and "separated" in m._voice_swap_notice("none_full_mix"))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{ok_n} passed, {bad_n} failed")

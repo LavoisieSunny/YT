@@ -5,6 +5,7 @@ Quota: 10,000 units/day free. One radar search costs ~102 units (search=100 + vi
 Results are cached for 1 hour to save quota.
 """
 import json
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import requests
+
+from app.utils.safejson import read_json
 
 API = "https://www.googleapis.com/youtube/v3"
 _HINTS = {"quotaExceeded": "Today's free YouTube quota is used up (it resets at midnight Pacific time).",
@@ -84,14 +87,9 @@ def search_radar(api_key: str, query: str, region: str = "IN", hours: int = 72, 
                  max_results: int = 25, cache_dir: Optional[Path] = None) -> List[Dict]:
     key = f"{query}|{region}|{hours}|{shorts_only}|{max_results}"
     cache_file = (cache_dir / "radar_cache.json") if cache_dir else None
-    cache = {}
-    if cache_file and cache_file.exists():
-        try:
-            cache = json.loads(cache_file.read_text(encoding="utf-8"))
-            if key in cache and time.time() - cache[key]["t"] < CACHE_TTL:
-                return cache[key]["data"]
-        except Exception:
-            cache = {}
+    cache = read_json(cache_file, {}, dict) if cache_file else {}
+    if key in cache and time.time() - cache[key].get("t", 0) < CACHE_TTL:
+        return cache[key]["data"]
 
     after = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     p = {"key": api_key, "part": "snippet", "q": query, "type": "video", "order": "viewCount", "publishedAfter": after,
@@ -123,7 +121,9 @@ def search_radar(api_key: str, query: str, region: str = "IN", hours: int = 72, 
     data = score_videos(items)
     if cache_file:
         cache[key] = {"t": time.time(), "data": data}
-        cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        tmp = cache_file.with_name(cache_file.name + ".tmp")           # atomic: a crash mid-write cannot leave a half file
+        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, cache_file)
     return data
 
 

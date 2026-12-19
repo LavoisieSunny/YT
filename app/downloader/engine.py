@@ -27,6 +27,25 @@ _YDL_BASE = {
 # Global in-memory job registry for tracking progress
 ACTIVE_JOBS: Dict[str, Dict[str, Any]] = {}
 
+
+class DownloadCancelled(Exception):
+    """Raised inside yt-dlp's progress hook when the user presses Cancel."""
+
+
+def cancel_job(job_id: str) -> bool:
+    """Ask a queued or running download to stop. Returns False if it is unknown or already finished."""
+    with _JOBS_LOCK:
+        job = ACTIVE_JOBS.get(job_id)
+        if not job or job["status"] in ("completed", "error", "cancelled"):
+            return False
+        job["cancel"] = True
+        return True
+
+
+def _raise_if_cancelled(job: Dict[str, Any]) -> None:
+    if job.get("cancel"):
+        raise DownloadCancelled()
+
 _JOBS_LOCK = threading.Lock()
 _job_counter = 0
 
@@ -370,6 +389,10 @@ _DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
 
 def _queued_download(*args):
     with _DOWNLOAD_SLOTS:
+        job = ACTIVE_JOBS.get(args[0])
+        if job and job.get("cancel"):                 # cancelled while waiting for a free slot
+            job["status"] = "cancelled"
+            return
         _execute_download(*args)
 
 
@@ -493,6 +516,7 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
         out_template = str(out_dir / "%(title).200B [%(id)s].%(ext)s")
 
         def ydl_progress_hook(d):
+            _raise_if_cancelled(job)
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 downloaded = d.get("downloaded_bytes") or 0
@@ -558,6 +582,9 @@ def _execute_download(job_id: str, url: str, format_id: str, out_dir: Path):
             "url": url
         })
 
+    except DownloadCancelled:
+        job["status"] = "cancelled"
+        job["error"] = None
     except Exception as e:
         logger.error(f"Download error for job {job_id}: {e}", exc_info=True)
         job["status"] = "error"
@@ -624,6 +651,9 @@ def _download_direct_image(job_id: str, url: str, out_dir: Path):
             "url": url
         })
 
+    except DownloadCancelled:
+        job["status"] = "cancelled"
+        job["error"] = None
     except Exception as e:
         logger.error(f"Image download failed: {e}")
         job["status"] = "error"

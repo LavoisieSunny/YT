@@ -366,6 +366,15 @@ document.addEventListener('DOMContentLoaded', () => {
     progressBarFill.style.width = '0%';
     progressPct.textContent = '0%';
     progressStatus.textContent = 'CONNECTING';
+    let cancelBtn = document.getElementById('dlCancelBtn');
+    if (!cancelBtn) {
+      cancelBtn = document.createElement('button');
+      cancelBtn.id = 'dlCancelBtn'; cancelBtn.type = 'button'; cancelBtn.textContent = 'Cancel';
+      cancelBtn.style.cssText = 'margin-top:8px;padding:6px 14px;border-radius:6px;cursor:pointer';
+      progressCard.append(cancelBtn);
+    }
+    cancelBtn.style.display = 'inline-block'; cancelBtn.disabled = false;
+    cancelBtn.onclick = () => { cancelBtn.disabled = true; fetch(`/api/download/${jobId}/cancel`, { method: 'POST' }); };
 
     activePollingTimer = setInterval(async () => {
       try {
@@ -380,7 +389,12 @@ document.addEventListener('DOMContentLoaded', () => {
         progressSpeed.textContent = job.speed || '';
         progressEta.textContent = job.eta ? `ETA: ${job.eta}` : '';
 
-        if (job.status === 'completed') {
+        if (job.status === 'completed' || job.status === 'error' || job.status === 'cancelled') cancelBtn.style.display = 'none';
+        if (job.status === 'cancelled') {
+          clearInterval(activePollingTimer);
+          activePollingTimer = null;
+          progressStatus.textContent = 'CANCELLED';
+        } else if (job.status === 'completed') {
           clearInterval(activePollingTimer);
           activePollingTimer = null;
           progressBarFill.style.width = '100%';
@@ -838,7 +852,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
       activeAITransformPath = res.filepath;
       if (aiTransformMethodBadge) {
-        aiTransformMethodBadge.textContent = `${res.filename} (${res.stem_method || '320k MP3'})`;
+        aiTransformMethodBadge.textContent = `${res.filename} (${res.stem_method || '320k MP3'})` + (res.notice ? ` - ${res.notice}` : '');
+        aiTransformMethodBadge.style.color = res.notice ? '#f59e0b' : '';
       }
       if (aiTransformAudioPlayer && res.stream_url) {
         aiTransformAudioPlayer.src = res.stream_url;

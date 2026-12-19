@@ -39,7 +39,7 @@ from app.config import (
     DATA_DIR,
     BASE_DIR, BUNDLE_DIR, CACHE_DIR, add_to_history, get_download_dir, get_history, get_settings, save_settings,
 )
-from app.downloader.engine import fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
+from app.downloader.engine import cancel_job as cancel_download, fetch_direct_audio_stream, get_job_status, probe_url, start_download_job
 from app.utils.names import safe_name
 from app.utils.ffmpeg_utils import FFmpegError, FFmpegMissing, IS_MAC, IS_WIN, ffmpeg_available, find_binary, ensure_disk, safe_unlink, probe_duration
 from app.video_studio.engine import (
@@ -503,6 +503,13 @@ def api_progress(job_id: str):
     return status
 
 
+@app.post("/api/download/{job_id}/cancel")
+def api_download_cancel(job_id: str):
+    if not get_job_status(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"cancelled": cancel_download(job_id)}
+
+
 @app.get("/api/history")
 def api_history():
     return get_history()
@@ -686,6 +693,15 @@ def api_ai_profiles():
     return get_voice_profiles()
 
 
+def _voice_swap_notice(method: str) -> str:
+    """Plain-language warning when the new-singer step did not run (the fallbacks only apply a sound preset)."""
+    if str(method or "").startswith("colab_seedvc"):
+        return ""
+    if method == "none_full_mix":
+        return "Vocals could not be separated, so a sound preset was applied to the whole song. No new singer was created."
+    return "The voice-swap server was not used, so this is a sound preset on the original voice, not a new singer. Start the Colab server and check its address in Settings."
+
+
 @app.post("/api/ai/transform")
 def api_ai_transform(req: TransformRequest):
     src = _resolve_audio(req.audio_path)
@@ -710,7 +726,7 @@ def api_ai_transform(req: TransformRequest):
                      "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600",
                      f"mp3_{method}", Path(new_song), req.audio_path)
             return {"status": "success", "filepath": new_song, "filename": Path(new_song).name,
-                    "stem_method": method, "stream_url": _stream_url(new_song)}
+                    "stem_method": method, "notice": _voice_swap_notice(method), "stream_url": _stream_url(new_song)}
         except Exception as e:
             _fail(e)
 
