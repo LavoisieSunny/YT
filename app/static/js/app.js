@@ -1282,7 +1282,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const endSec = parseTimeToSeconds(videoAudioCutEnd ? videoAudioCutEnd.value : null);
 
     btnAssembleVideo.disabled = true;
-    btnAssembleVideo.innerHTML = `<span>Rendering 60fps Motion Video & Audio Sync...</span>`;
+    btnAssembleVideo.innerHTML = `<span>Rendering Motion Video & Audio Sync...</span>`;
     videoResultCard.style.display = 'none';
 
     try {
@@ -1784,7 +1784,7 @@ document.addEventListener('DOMContentLoaded', () => {
       else if (currentKidsDurationMode === '60') maxDur = 60.0;
 
       btnAssembleKidsVideo.disabled = true;
-      btnAssembleKidsVideo.innerHTML = `<span>Rendering 60fps Motion Video & Sing-Along Lyrics...</span>`;
+      btnAssembleKidsVideo.innerHTML = `<span>Rendering Motion Video & Sing-Along Lyrics...</span>`;
       kidsVideoResultCard.style.display = 'none';
 
       try {
