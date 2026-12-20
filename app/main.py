@@ -1408,6 +1408,10 @@ def api_clipper_render(req: RenderClipperRequest):
     return {"job_id": jobs.submit(work, "Reel render")} if req.background else work()
 
 
+_RIGHTS_NOTE = ("Rights check: this video is not marked as your own. Get written permission from the creator before you upload these clips; "
+                "crediting them is not a licence, and a claim or strike can follow without it.")
+
+
 @app.get("/api/clipper/folders")
 def api_clipper_folders(channel: str = ""):
     base = get_download_dir(channel)
@@ -1507,6 +1511,10 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
         jobs.message("Writing Word upload guide (.docx)...")
         doc = Document()
         doc.add_heading(req.video_title or folder_name, level=0)
+        if req.source_permission != "own":
+            doc.add_paragraph(_RIGHTS_NOTE).runs[0].bold = True
+            for _, _, _c in rendered_entries:
+                _c.setdefault("postkit", {})["notes"] = _RIGHTS_NOTE        # also shown on every upload-desk card
         creator = req.uploader or "Original Creator"
         tag_handle = "@" + re.sub(r"[^A-Za-z0-9_.]", "", creator) if creator else ""
         meta_p = doc.add_paragraph()

@@ -137,6 +137,21 @@ try:
 
     check("voice swap: real swap has no notice, fallbacks explain themselves",
           m._voice_swap_notice("colab_seedvc") == "" and "not a new singer" in m._voice_swap_notice("local_demucs") and "separated" in m._voice_swap_notice("none_full_mix"))
+
+    # ---- rights reminder in Download All when the source is not yours
+    import app.clipper.transcript as tsx2, app.clipper.reel as rl2
+    from PIL import Image as _I
+    m.get_download_dir = lambda ch="": tmp / "dlr"
+    m._history = lambda *a, **k: None
+    m.render_reel = lambda **k: (Path(k["out_path"]).write_bytes(b"x"), {})[1]
+    m.load_transcript = lambda a: {"words": []}
+    c3 = TestClient(m.app, base_url="http://127.0.0.1:8000")
+    body = {"analysis_id": "x", "video_source": "u", "video_title": "Pod", "background": False, "clips": [{"hook_title": "A", "start_time": 0, "end_time": 20, "postkit": {"youtube": {"titles": ["T"], "description": "D"}, "instagram": {"caption": "c"}, "hashtags_30": ["#a"]}}]}
+    own = c3.post("/api/clipper/download-all", json={**body, "source_permission": "own"}).json()
+    other = c3.post("/api/clipper/download-all", json={**body, "video_title": "Pod2", "source_permission": "not_sure"}).json()
+    d_own = (Path(own["folder"]) / "UPLOAD_DESK.html").read_text(encoding="utf-8")
+    d_other = (Path(other["folder"]) / "UPLOAD_DESK.html").read_text(encoding="utf-8")
+    check("rights: own video -> no warning; not-yours -> warning on every desk card", "Rights check" not in d_own and "Rights check" in d_other)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{ok_n} passed, {bad_n} failed")
