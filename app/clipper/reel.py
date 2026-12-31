@@ -37,10 +37,15 @@ def _hindi_font() -> Optional[str]:
 
 
 def _punch(src: str, out: str, w: int, h: int) -> str:
-    """8% zoom for 4 seconds out of every 8."""
-    zw, zh = int(w * 1.08) // 2 * 2, int(h * 1.08) // 2 * 2
+    """Punch-in zoom: zoomed for half of every period. Period and strength come from Settings (learned from a reference video)."""
+    cfg = get_settings()
+    every = int(cfg.get("style_zoom_every", 8) or 0)
+    if every <= 0:
+        return f"[{src}]null[{out}]"
+    pct = max(2, min(20, int(cfg.get("style_zoom_percent", 8) or 8)))
+    zw, zh = int(w * (1 + pct / 100)) // 2 * 2, int(h * (1 + pct / 100)) // 2 * 2
     return (f"[{src}]split[{out}a][{out}b];[{out}b]scale={zw}:{zh},crop={w}:{h}[{out}z];"
-            f"[{out}a][{out}z]overlay=enable='gte(mod(t,8),4)':shortest=1[{out}]")
+            f"[{out}a][{out}z]overlay=enable='gte(mod(t,{every}),{every / 2:g})':shortest=1[{out}]")
 
 
 def render_reel(source: str, start: float, duration: float, words_abs: Sequence[Tuple[float, float, str]],

@@ -157,8 +157,8 @@
   // ---------------------------------------------------------------- studio
   function editsFor(c) {
     if (!state.edits[c.clip_id]) {
-      state.edits[c.clip_id] = { start: c.start_time, end: c.end_time, hook: c.hook_title, layout: 'visual_split', capMode: 'auto',
-        capStyle: 'karaoke_yellow', custom: c.excerpt, visuals: true, face: true, hookBanner: true };
+      state.edits[c.clip_id] = { start: c.start_time, end: c.end_time, hook: c.hook_title, layout: learned.layout || 'visual_split', capMode: 'auto',
+        capStyle: learned.cap || 'karaoke_yellow', custom: c.excerpt, visuals: true, face: true, hookBanner: true };
     }
     return state.edits[c.clip_id];
   }
@@ -400,6 +400,38 @@
       cancel.classList.add('cp-hidden');
     }
   }
+
+  // ---------------------------------------------------------------- learn an edit style from a reference video
+  let learned = { layout: '', cap: '' };
+  fetch('/api/settings').then((r) => r.json()).then((s) => { learned = { layout: s.style_layout || '', cap: s.style_caption_style || '' }; }).catch(() => {});
+  async function learnStyle() {
+    const url = $('cpStyleUrl').value.trim(), out = $('cpStyleOut'), st = $('cpStyleStatus'), go = $('cpStyleGo');
+    if (!url) { toast('Paste the link of a video whose editing you like.', true); return; }
+    go.disabled = true; clear(out); st.textContent = 'Starting...';
+    try {
+      const { job_id } = await api('/api/clipper/learn-style', { method: 'POST', body: JSON.stringify({ url }) });
+      for (;;) {
+        const j = await api('/api/jobs/' + job_id);
+        st.textContent = j.message || '';
+        if (j.status === 'done') {
+          const r = j.result, rec = r.recommendation;
+          st.textContent = `Measured: ${r.title}`;
+          out.append(h('ul', {}, rec.notes.map((n) => h('li', { text: n }))),
+            h('div', { class: 'cp-hint', text: `Will set: zoom every ${rec.style_zoom_every || 'off'} s, caption ${rec.style_caption_style || 'unchanged'}, layout ${rec.style_layout}. Colour and layout are pixel estimates.` }),
+            h('button', { type: 'button', class: 'cp-btn cp-btn-primary cp-small', text: 'Apply to my reels', onclick: async () => {
+              await api('/api/clipper/apply-style', { method: 'POST', body: JSON.stringify(rec) });
+              learned = { layout: rec.style_layout, cap: rec.style_caption_style };
+              toast('Style applied: new reels will use it.');
+            } }));
+          break;
+        }
+        if (j.status !== 'running' && j.status !== 'queued') throw new Error(j.error || j.status);
+        await new Promise((res) => setTimeout(res, 1200));
+      }
+    } catch (e) { st.textContent = e.message; }
+    go.disabled = false;
+  }
+  if ($('cpStyleGo')) $('cpStyleGo').addEventListener('click', learnStyle);
 
   // ---------------------------------------------------------------- podcast folders
   async function loadFolders() {

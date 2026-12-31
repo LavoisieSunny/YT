@@ -24,7 +24,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.ai_music.client import CloudAIMusicClient, ensure_voice_samples_in_background, get_voice_profiles
 from app.audio_studio.mastering import get_worship_presets, master_audio
 from app.channels import get_channel, list_channels, save_channels
-from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper_temp, render_viral_clip
+from app.clipper.engine import (_SUB_STYLES, analyze_long_video_for_viral_clips, clean_clipper_temp, is_url,
+                                probe_video_metadata, render_viral_clip)
 from app.clipper import pipeline as clip_pipeline
 from app.clipper.reel import render_reel
 from app.clipper.visuals import plan_cards
@@ -1476,6 +1477,66 @@ def _write_post_guide(out_dir: Path, req, source: str, creator: str, entries, fa
 
 _RIGHTS_NOTE = ("Rights check: this video is not marked as your own. Get written permission from the creator before you upload these clips; "
                 "crediting them is not a licence, and a claim or strike can follow without it.")
+
+
+class LearnStyleRequest(BaseModel):
+    url: str
+    background: bool = True
+
+
+@app.post("/api/clipper/learn-style")
+def api_learn_style(req: LearnStyleRequest):
+    """Measure a reference video's editing style (cuts, punch-ins, captions, layout, loudness, pauses) and propose settings."""
+    from app.clipper.stylelearn import analyze_style, recommend
+    from app.clipper.source import download_full_video
+    from app.clipper.transcript import fetch_youtube_captions
+    from app.kids.studio import _check_reference
+
+    first = req.url.strip().strip('"')
+    if first and not is_url(first):                      # a bad file path is a clean 400, not a crash inside the job
+        try:
+            _check_reference(first)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    def work():
+        src = req.url.strip().strip('"')
+        if not src:
+            raise ValueError("Paste a video link or a file path.")
+        title, words = Path(src).stem, None
+        if is_url(src):
+            jobs.message("Reading the video details...")
+            meta = probe_video_metadata(src)
+            if float(meta.get("duration") or 0) > 1500:
+                raise ValueError("Pick a shorter reference (under 25 minutes): a Short or a reel works best.")
+            title = str(meta.get("title") or title)
+            jobs.message("Downloading a small copy to measure...")
+            path = download_full_video(src, BASE_DIR / ".clipper_temp", max_height=480)
+            try:
+                cap = fetch_youtube_captions(src)
+                words = cap["words"] if cap else None
+            except Exception:
+                words = None
+        else:
+            path = Path(src)
+        jobs.message("Measuring cuts, captions, layout, loudness and pauses...")
+        metrics = analyze_style(str(path), words)
+        return {"title": title, "metrics": metrics, "recommendation": recommend(metrics)}
+
+    return {"job_id": jobs.submit(work, "Learn edit style")} if req.background else work()
+
+
+@app.post("/api/clipper/apply-style")
+def api_apply_style(req: dict):
+    allowed_caption = set(_SUB_STYLES) | {""}
+    zoom = max(0, min(20, int(req.get("style_zoom_every", 8))))
+    pct = max(2, min(20, int(req.get("style_zoom_percent", 8))))
+    cap = str(req.get("style_caption_style", ""))
+    lay = str(req.get("style_layout", ""))
+    if cap not in allowed_caption or lay not in ("", "visual_split", "speaker_full", "broll_pip"):
+        raise HTTPException(status_code=400, detail="Unknown caption style or layout")
+    save_settings({"style_zoom_every": zoom, "style_zoom_percent": pct, "style_caption_style": cap, "style_layout": lay})
+    return {"status": "applied", "style_zoom_every": zoom, "style_zoom_percent": pct, "style_caption_style": cap, "style_layout": lay}
 
 
 @app.get("/api/clipper/folders")

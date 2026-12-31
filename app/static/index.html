@@ -939,6 +939,16 @@
 
     <!-- TAB 5: AI VIRAL SHORTS & REELS CLIPPER -->
     <section id="tab-clipper" class="tab-pane">
+      <details class="cp-card" style="margin-bottom:16px">
+        <summary><b>Learn the edit style of a viral video</b></summary>
+        <p class="cp-hint">Paste the link of a Short or reel whose editing you like. The app measures its cut pace, punch-ins, caption colour, layout, loudness and pauses, then offers to set your reels to match. It copies the style only, never the footage.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="cpStyleUrl" type="text" placeholder="YouTube link or file path" style="flex:1;min-width:220px">
+          <button type="button" class="cp-btn cp-btn-primary" id="cpStyleGo">Measure style</button>
+        </div>
+        <div id="cpStyleStatus" class="cp-hint" aria-live="polite"></div>
+        <div id="cpStyleOut"></div>
+      </details>
       <div class="cp-hero">
         <div>
           <h1>Shorts &amp; Reels Studio</h1>

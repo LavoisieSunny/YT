@@ -72,3 +72,9 @@ Real singing needs the optional Colab server (`colab_song_server.py`, set `SONG_
 During analysis the app finds who is in the video (host, guest, show, channel handle) from the title, channel and transcript, asks YouTube
 autocomplete what people really search, then makes every clip's titles, description, hashtags and tags field carry those names
 (`app/metadata/seo.py`). Download All writes the Word guide and upload desk **first**, then renders the clips you choose (Top 5/8/12/All).
+
+## Learn an edit style from a viral video
+Shorts tab -> "Learn the edit style of a viral video": paste a link (or a file in your user folder). The app measures the cut pace, soft zoom
+changes, caption colour/position, split-vs-full layout, loudness, pauses and (if captions exist) speech pace
+(`app/clipper/stylelearn.py`), then **Apply** sets the punch-in zoom period/strength, default caption style and default layout for new reels.
+It measures style only; caption colour and layout are pixel estimates. It does not copy footage, audio or words.

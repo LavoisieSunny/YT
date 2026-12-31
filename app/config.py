@@ -71,6 +71,10 @@ _SETTINGS_SCHEMA = {
     "youtube_api_key": (str, ""),
     "pexels_api_key": (str, ""),
     "song_api_url": (str, ""),
+    "style_zoom_every": (int, 8),          # punch-in zoom toggles twice per period, in seconds (0 = off)
+    "style_zoom_percent": (int, 8),
+    "style_caption_style": (str, ""),      # learned from a reference video; empty = app default
+    "style_layout": (str, ""),
     "agent_token": (str, ""),
     "agent_hourly_limit": (int, 10),
     "logo_path": (str, ""),
