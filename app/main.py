@@ -680,6 +680,7 @@ def api_master_worship(req: MasterWorshipRequest):
     out_dir = get_download_dir(req.channel) / "Worship_Masters"
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         try:
             mastered = Path(master_audio(input_path, out_dir, req.preset_id, req.add_choir, req.target_lufs, req.output_format))
@@ -716,6 +717,7 @@ def api_ai_transform(req: TransformRequest):
     client = CloudAIMusicClient()
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         try:
             cover = client.generate_ai_cover_colab(
@@ -764,6 +766,7 @@ def api_create_video(req: CreateVideoRequest):
     out_video = out_dir / f"JesusEdit_{slug}_{int(time.time())}.mp4"
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         try:
             final = Path(assemble_music_video(req.image_paths, audio_path, out_video, req.aspect_ratio,
@@ -830,6 +833,7 @@ def api_prompt_to_video(req: PromptToVideoRequest):
     out_video = out_dir / f"AIVideo_{slug}_{int(time.time())}.mp4"
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         temp_dir = get_temp_dir(BASE_DIR)
         stamp = int(time.time() * 1000)
@@ -975,6 +979,7 @@ def api_worship_lyric_video(req: WorshipLyricVideoRequest):
     w, h = (1080, 1920) if req.aspect_ratio == "9:16" else (1920, 1080)
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 3.0)
         temp_dir = get_temp_dir(BASE_DIR)
         raw_video = temp_dir / f"worship_raw_{int(time.time()*1000)}.mp4"
@@ -1021,6 +1026,7 @@ def api_worship_long_loop(req: WorshipLongLoopRequest):
     out_video = out_dir / f"{src.stem}_ambient_{int(req.minutes)}m_{int(time.time())}.mp4" if req.slideshow_path else None
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 6.0)
         try:
             extended_audio = extend_audio(str(src), target_sec, str(out_audio), crossfade=req.crossfade)
@@ -1052,6 +1058,7 @@ def api_trim_media(req: TrimMediaRequest):
     out_path = out_dir / f"{src.stem}_cut_{int(req.start_time)}s_to_{int(req.end_time)}s{src.suffix}"
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         try:
             final = Path(trim_media_file(str(src), req.start_time, req.end_time, out_path, req.precise))
@@ -1291,6 +1298,7 @@ def api_video_repeat(req: RepeatVideoRequest):
     out_video = out_dir / f"{src.stem}_loop_{int(req.target_minutes)}m_{int(time.time())}.mp4"
 
     def work():
+        out_dir.mkdir(parents=True, exist_ok=True)
         ensure_disk(out_dir, 2.0)
         try:
             final = repeat_video(str(src), req.target_minutes, str(out_video))

@@ -449,8 +449,12 @@ def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en"
 
     # --- 3. Windows SAPI (offline fallback)
     raw_wav = output_path.with_suffix(".raw.wav")
+    coinit = False
     try:
+        import pythoncom  # type: ignore
         import win32com.client  # type: ignore
+        pythoncom.CoInitialize()
+        coinit = True
         speaker = win32com.client.Dispatch("SAPI.SpVoice")
         stream = win32com.client.Dispatch("SAPI.SpFileStream")
         try:
@@ -472,6 +476,12 @@ def generate_kids_narrator_speech(text: str, output_path: Path, lang: str = "en"
     except ImportError:
         errors.append("pywin32 not installed / not Windows")
     finally:
+        if coinit:
+            try:
+                import pythoncom  # type: ignore
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
         safe_unlink(raw_wav)
 
     raise RuntimeError("No speech engine available (" + "; ".join(errors) + "). "
