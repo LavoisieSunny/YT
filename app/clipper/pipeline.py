@@ -20,6 +20,7 @@ from app.clipper.transcript import (fetch_youtube_captions, load_cached, parse_s
 from app.clipper.viral import find_moments, tier_for
 from app.clipper.visuals import plan_cards_offline
 from app.config import BASE_DIR, get_settings
+from app.metadata.seo import apply_seo, build_seo
 from app.metadata.postkit import build_postkit_ai
 from app.utils.ffmpeg_utils import probe_duration, heavy_job
 
@@ -149,9 +150,15 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
     hidden = len(found["clips"]) - len(keep)
     jobs.message(f"Writing titles, captions and hashtags for {len(keep)} clip(s)...")
 
+    try:                                          # who is in the video, what people search for: once per video
+        seo = build_seo(api_key, meta, " ".join(w[2] for w in words[:400]), tr.get("language", "") or "")
+    except Exception as e:
+        logger.warning("SEO step skipped: %s", e)
+        seo = {}
+
     def _build_kit(idx_clip):
         idx, c = idx_clip
-        return idx, build_postkit_ai(api_key, c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"])
+        return idx, apply_seo(build_postkit_ai(api_key, c["hook_title"], c["text"], niche, seeds or [], ig_limit, meta["title"], seo=seo), seo)
 
     kits: Dict[int, Dict] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool_exec:
@@ -185,5 +192,6 @@ def analyze(source: str, clip_duration: int = 45, max_clips: int = 6, niche: str
         "word_count": len(words), "note": found.get("note", "") or (f"{hidden} weaker candidate(s) hidden - only clips scoring 40+ are shown." if hidden else ""),
         "warning": ("No strongly standalone moment was found - the best candidate scores below 55. Try a different clip length "
                     "or edit the hook title before rendering.") if out and best < 55 else "",
+        "seo": seo,
         "clips": out,
     }

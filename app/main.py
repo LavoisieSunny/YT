@@ -1,4 +1,5 @@
 import collections
+import concurrent.futures
 import functools
 import json
 import hmac
@@ -26,6 +27,7 @@ from app.channels import get_channel, list_channels, save_channels
 from app.clipper.engine import analyze_long_video_for_viral_clips, clean_clipper_temp, render_viral_clip
 from app.clipper import pipeline as clip_pipeline
 from app.clipper.reel import render_reel
+from app.clipper.visuals import plan_cards
 from app.kids.rhyme_maker import make_rhyme
 from app.kids.studio import create_project, list_projects, load_project, recut_reels, resume_project
 from app.clipper.transcript import load_cached as load_transcript, whisper_available
@@ -287,6 +289,10 @@ class DownloadAllClipsRequest(BaseModel):
     source_permission: str = "own"
     clips: List[Dict[str, Any]]
     background: bool = True
+    top_n: int = 0                  # render only the best N clips (0 = every clip sent)
+    min_score: int = 0              # ...and only clips scoring at least this
+    guide_only: bool = False        # write the Word guide + upload desk now, render nothing
+    seo: Dict[str, Any] = {}        # names / handle / search phrases found during analysis
 
 
 class MetadataRequest(BaseModel):
@@ -1408,6 +1414,66 @@ def api_clipper_render(req: RenderClipperRequest):
     return {"job_id": jobs.submit(work, "Reel render")} if req.background else work()
 
 
+def _write_post_guide(out_dir: Path, req, source: str, creator: str, entries, failed: Dict[int, str]) -> Path:
+    """Word guide: names to tag, titles, descriptions, hashtags for every clip. Written before rendering starts."""
+    from docx import Document
+    seo = req.seo or {}
+    handle = seo.get("handle") or ("@" + re.sub(r"[^A-Za-z0-9_.]", "", creator) if creator else "")
+    doc = Document()
+    doc.add_heading(req.video_title or out_dir.name, level=0)
+    if req.source_permission != "own":
+        doc.add_paragraph(_RIGHTS_NOTE).runs[0].bold = True
+    meta_p = doc.add_paragraph()
+    meta_p.add_run("Original Creator / Channel: ").bold = True
+    meta_p.add_run(f"{creator} ({handle})\n")
+    if seo.get("people"):
+        meta_p.add_run("People in the video (use their names in titles and tag them): ").bold = True
+        meta_p.add_run(", ".join(p["name"] for p in seo["people"]) + "\n")
+    if seo.get("phrases"):
+        meta_p.add_run("What people search for (YouTube suggestions): ").bold = True
+        meta_p.add_run("; ".join(seo["phrases"][:8]) + "\n")
+    meta_p.add_run("Source Link: ").bold = True
+    meta_p.add_run(f"{source}\n")
+    meta_p.add_run("Total Reels: ").bold = True
+    meta_p.add_run(str(len(entries)))
+    for idx, fname, c in entries:
+        kit = c.get("postkit") or {}
+        yt, ig = kit.get("youtube") or {}, kit.get("instagram") or {}
+        all_tags = kit.get("hashtags_30") or c.get("hashtags") or []
+        doc.add_heading(f"Reel {idx:02d}: {c.get('hook_title') or fname}", level=1)
+        p = doc.add_paragraph()
+        p.add_run("Video File: ").bold = True
+        p.add_run(f"{fname}  ({c.get('formatted_range', '')})\n")
+        if idx in failed:
+            p.add_run("This video failed to render: ").bold = True
+            p.add_run(f"{failed[idx]}. The text below is still valid; render it again from the app.\n")
+        p.add_run("Whom to Tag / Credit: ").bold = True
+        p.add_run(f"{creator} ({handle}); " + ", ".join(x["name"] for x in seo.get("people", [])[:3]) + "\n")
+        doc.add_heading("Video Titles (best first)", level=2)
+        for t in (yt.get("titles") or [c.get("hook_title") or fname]):
+            doc.add_paragraph(str(t), style="List Bullet")
+        if ig.get("hooks"):
+            doc.add_heading("Instagram Hook Lines", level=2)
+            for hk in ig["hooks"]:
+                doc.add_paragraph(str(hk), style="List Bullet")
+        doc.add_heading("YouTube Description", level=2)
+        doc.add_paragraph(str(yt.get("description") or ""))
+        doc.add_heading("Instagram Caption", level=2)
+        doc.add_paragraph(str(ig.get("caption") or ""))
+        if yt.get("pinned_comment"):
+            doc.add_heading("Pinned Comment", level=2)
+            doc.add_paragraph(str(yt["pinned_comment"]))
+        doc.add_heading("Hashtags & Tags", level=2)
+        hp = doc.add_paragraph()
+        hp.add_run(f"All Hashtags ({len(all_tags)}): ").bold = True
+        hp.add_run(" ".join(str(x) for x in all_tags) + "\n")
+        hp.add_run("YouTube Tags Field: ").bold = True
+        hp.add_run(str(yt.get("tags_field") or ""))
+    path = out_dir / "All_Reels_Post_Guide.docx"
+    doc.save(str(path))
+    return path
+
+
 _RIGHTS_NOTE = ("Rights check: this video is not marked as your own. Get written permission from the creator before you upload these clips; "
                 "crediting them is not a licence, and a claim or strike can follow without it.")
 
@@ -1457,123 +1523,107 @@ def api_clipper_download_all(req: DownloadAllClipsRequest):
     out_dir = get_download_dir(req.channel) / folder_name
 
     def work():
-        from docx import Document
         out_dir.mkdir(parents=True, exist_ok=True)
-        ensure_disk(out_dir, 3.0)
+        if not req.guide_only:
+            ensure_disk(out_dir, 3.0)
         tr = load_transcript(req.analysis_id)
         words = tr["words"] if tr else []
-        n_clips = len(req.clips)
-        rendered_entries = []
+        score_of = lambda c: float(c.get("virality_score") or c.get("rating") or 0)
+        chosen = [c for c in req.clips if score_of(c) >= req.min_score]
+        if req.top_n > 0:                                            # best N by score, but keep the original (rank) order
+            best = {id(c) for c in sorted(chosen, key=score_of, reverse=True)[:req.top_n]}
+            chosen = [c for c in chosen if id(c) in best]
+        if not chosen:
+            raise ValueError("No clip passes the score filter. Lower the minimum score.")
+        n_clips = len(chosen)
+        creator = req.uploader or "Original Creator"
 
-        for idx, c in enumerate(req.clips, start=1):
-            if jobs.cancelled():
-                raise RuntimeError("Cancelled")
+        # 1) plan every file name, then write the Word guide + upload desk FIRST: it needs no rendering, so it always exists
+        plan = []
+        for idx, c in enumerate(chosen, start=1):
             hook = str(c.get("hook_title") or f"Reel {idx}").strip()
             slug = re.sub(r'[\\/*?:"<>|\s]+', "_", hook)[:45].strip("_") or f"reel_{idx}"
             clip_dir = out_dir / f"{idx:02d}_{slug}"
             clip_dir.mkdir(parents=True, exist_ok=True)
-            target_mp4 = clip_dir / f"{slug}.mp4"
-            existing = str(c.get("rendered_filepath") or "")
-            if existing and os.path.exists(existing) and "draft_" not in existing:
-                jobs.message(f"Copying already-rendered reel {idx}/{n_clips}...")
-                shutil.copy2(existing, target_mp4)
-            else:
-                jobs.message(f"Rendering reel {idx}/{n_clips}: {hook[:35]}...")
-                start_t = float(c.get("start_time", 0.0))
-                dur_t = max(5.0, min(180.0, float(c.get("duration") or (float(c.get("end_time", 30.0)) - start_t))))
-                style = c.get("subtitle_style") or "karaoke_yellow"
-                if style == "hormozi_yellow":
-                    style = "karaoke_yellow"
-                with jobs.span((idx - 1) / n_clips * 92, idx / n_clips * 92):
-                    render_reel(
-                        source=source,
-                        start=start_t,
-                        duration=dur_t,
-                        words_abs=words,
-                        hook_title=hook,
-                        layout=c.get("layout") or "visual_split",
-                        caption_style=style,
-                        caption_mode=c.get("caption_mode") or "auto",
-                        custom_text=c.get("subtitle_text") or "",
-                        visuals=bool(c.get("visuals", True)),
-                        out_path=target_mp4,
-                        draft=False,
-                        face_track=bool(c.get("face_track", True)),
-                        burn_hook=bool(c.get("burn_hook_banner", True)),
-                        notes=[],
-                        cache_dir=BASE_DIR / ".clipper_temp",
-                    )
-            _history("clipper", hook or target_mp4.name, "AI Shorts Clipper (Batch)",
-                     "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600",
-                     "mp4_9x16_reel", target_mp4, source)
-            rendered_entries.append((idx, f"{clip_dir.name}/{target_mp4.name}", c))
-
-        jobs.message("Writing Word upload guide (.docx)...")
-        doc = Document()
-        doc.add_heading(req.video_title or folder_name, level=0)
+            plan.append((idx, hook, clip_dir, clip_dir / f"{slug}.mp4", c))
+        entries = [(idx, f"{cd.name}/{mp4.name}", c) for idx, _, cd, mp4, c in plan]
         if req.source_permission != "own":
-            doc.add_paragraph(_RIGHTS_NOTE).runs[0].bold = True
-            for _, _, _c in rendered_entries:
-                _c.setdefault("postkit", {})["notes"] = _RIGHTS_NOTE        # also shown on every upload-desk card
-        creator = req.uploader or "Original Creator"
-        tag_handle = "@" + re.sub(r"[^A-Za-z0-9_.]", "", creator) if creator else ""
-        meta_p = doc.add_paragraph()
-        meta_p.add_run("Original Creator / Channel: ").bold = True
-        meta_p.add_run(f"{creator} ({tag_handle})\n")
-        meta_p.add_run("Source Link: ").bold = True
-        meta_p.add_run(f"{source}\n")
-        meta_p.add_run("Total Reels: ").bold = True
-        meta_p.add_run(str(len(rendered_entries)))
-
-        for idx, fname, c in rendered_entries:
-            kit = c.get("postkit") or {}
-            yt = kit.get("youtube") or {}
-            ig = kit.get("instagram") or {}
-            all_tags = kit.get("hashtags_30") or c.get("hashtags") or []
-
-            doc.add_heading(f"Reel {idx:02d}: {c.get('hook_title') or fname}", level=1)
-            p = doc.add_paragraph()
-            p.add_run("Video File: ").bold = True
-            p.add_run(f"{fname}  ({c.get('formatted_range', '')})\n")
-            p.add_run("Whom to Tag / Credit: ").bold = True
-            p.add_run(f"{creator} ({tag_handle}) — credit in caption & tag/collaborator if applicable\n")
-
-            doc.add_heading("Video Titles (YouTube Shorts)", level=2)
-            for t in (yt.get("titles") or [c.get("hook_title") or fname]):
-                doc.add_paragraph(str(t), style="List Bullet")
-
-            if ig.get("hooks"):
-                doc.add_heading("Instagram Hook Lines", level=2)
-                for hk in ig["hooks"]:
-                    doc.add_paragraph(str(hk), style="List Bullet")
-
-            doc.add_heading("YouTube Description", level=2)
-            doc.add_paragraph(str(yt.get("description") or ""))
-
-            doc.add_heading("Instagram Caption", level=2)
-            doc.add_paragraph(str(ig.get("caption") or ""))
-
-            doc.add_heading("Hashtags & Tags", level=2)
-            hp = doc.add_paragraph()
-            hp.add_run("All Hashtags (30): ").bold = True
-            hp.add_run(" ".join(str(x) for x in all_tags) + "\n")
-            hp.add_run("YouTube Tags Field: ").bold = True
-            hp.add_run(str(yt.get("tags_field") or ""))
-
-        docx_path = out_dir / "All_Reels_Post_Guide.docx"
-        doc.save(str(docx_path))
+            for _, _, c in entries:
+                c.setdefault("postkit", {})["notes"] = _RIGHTS_NOTE        # also shown on every upload-desk card
+        jobs.message("Writing the Word guide and upload desk first...")
+        failed: Dict[int, str] = {}
+        docx_path = _write_post_guide(out_dir, req, source, creator, entries, failed)
         from app.clipper.uploadpack import write_pack
-        desk = write_pack(out_dir, rendered_entries, req.video_title or folder_name, source, creator)
+        desk = write_pack(out_dir, entries, req.video_title or folder_name, source, creator)
+        result = lambda extra=None: {"status": "success", "folder": str(out_dir), "docx_path": str(docx_path), "desk_path": str(desk),
+                                     "first_video": next((str(out_dir / r) for _, r, _ in entries if (out_dir / r).exists()), ""),
+                                     "count": sum(1 for _, r, _ in entries if (out_dir / r).exists()), "selected": n_clips,
+                                     "available": len(req.clips), "failed": [{"clip": i, "error": e} for i, e in failed.items()],
+                                     "files": [r for _, r, _ in entries if (out_dir / r).exists()], **(extra or {})}
+        if req.guide_only:
+            jobs.report_fraction(1.0)
+            return result({"guide_only": True})
+
+        # 2) AI visual plans for all clips at once (they are network waits), then render one clip at a time
+        api_key = (get_settings().get("gemini_api_key") or get_settings().get("anthropic_api_key") or "").strip()
+
+        def plan_one(item):
+            idx, _, _, _, c = item
+            if not c.get("visuals", True) or not api_key:
+                return idx, []
+            st, du = float(c.get("start_time", 0.0)), max(5.0, min(180.0, float(c.get("duration") or 30)))
+            rel = [(a - st, b - st, t) for a, b, t in words if st <= a < st + du]
+            try:
+                return idx, plan_cards(rel, du, api_key, max_cards=max(8, min(20, round(du / 4.5))))
+            except Exception:
+                return idx, []
+        jobs.message("Planning visuals for every reel...")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            cards_map = dict(ex.map(plan_one, plan))
+
+        done_secs: List[float] = []
+        stopped = False
+        for idx, hook, clip_dir, target_mp4, c in plan:
+            if jobs.cancelled():
+                stopped = True
+                break
+            existing = str(c.get("rendered_filepath") or "")
+            left = ""
+            if done_secs:
+                left = f" (about {max(1, round(sum(done_secs) / len(done_secs) * (n_clips - idx + 1) / 60))} min left)"
+            t0 = time.time()
+            try:
+                if existing and os.path.exists(existing) and "draft_" not in existing:
+                    jobs.message(f"Copying already-rendered reel {idx}/{n_clips}...")
+                    shutil.copy2(existing, target_mp4)
+                elif target_mp4.exists() and target_mp4.stat().st_size > 100_000:
+                    jobs.message(f"Reel {idx}/{n_clips} already rendered, skipping")
+                else:
+                    jobs.message(f"Rendering reel {idx}/{n_clips}: {hook[:35]}{left}")
+                    start_t = float(c.get("start_time", 0.0))
+                    dur_t = max(5.0, min(180.0, float(c.get("duration") or (float(c.get("end_time", 30.0)) - start_t))))
+                    style = c.get("subtitle_style") or "karaoke_yellow"
+                    if style == "hormozi_yellow":
+                        style = "karaoke_yellow"
+                    with jobs.span((idx - 1) / n_clips * 92, idx / n_clips * 92):
+                        render_reel(
+                            source=source, start=start_t, duration=dur_t, words_abs=words, hook_title=hook,
+                            layout=c.get("layout") or "visual_split", caption_style=style, caption_mode=c.get("caption_mode") or "auto",
+                            custom_text=c.get("subtitle_text") or "", visuals=bool(c.get("visuals", True)), out_path=target_mp4,
+                            draft=False, face_track=bool(c.get("face_track", True)), burn_hook=bool(c.get("burn_hook_banner", True)),
+                            notes=[], cards=cards_map.get(idx) or None, cache_dir=BASE_DIR / ".clipper_temp",
+                        )
+                done_secs.append(time.time() - t0)
+                _history("clipper", hook or target_mp4.name, "AI Shorts Clipper (Batch)",
+                         "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600", "mp4_9x16_reel", target_mp4, source)
+            except Exception as e:                                       # one bad clip must not lose the rest or the guide
+                logging.getLogger("clipper").warning("Reel %d failed: %s", idx, e, exc_info=True)
+                failed[idx] = str(e)[:200]
+                target_mp4.unlink(missing_ok=True)
+        if failed:
+            docx_path = _write_post_guide(out_dir, req, source, creator, entries, failed)
         jobs.report_fraction(1.0)
-        return {
-            "status": "success",
-            "folder": str(out_dir),
-            "docx_path": str(docx_path),
-            "desk_path": str(desk),
-            "first_video": str(out_dir / rendered_entries[0][1]) if rendered_entries else "",
-            "count": len(rendered_entries),
-            "files": [fn for _, fn, _ in rendered_entries],
-        }
+        return result({"stopped": stopped})
 
     return {"job_id": jobs.submit(work, "Download All Reels + Word Guide")} if req.background else work()
 

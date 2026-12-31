@@ -67,3 +67,8 @@ Real singing needs the optional Colab server (`colab_song_server.py`, set `SONG_
 ### For a future agent
 `app/agent_tools.py` is the single registry of callable tools (`kids_create_project`, `kids_list_projects`, `kids_get_project`, `kids_recut_reels`, `kids_resume_project`, `job_status`, `job_cancel`, `clipper_analyze`, `clipper_download_all`).
 `GET /api/agent/tools` lists them with JSON schemas, `POST /api/agent/call {"name", "args"}` runs one (long ones return a `job_id`; poll `/api/jobs/<id>`). Add new capabilities by adding an entry there.
+
+## Titles, tags and credit (SEO)
+During analysis the app finds who is in the video (host, guest, show, channel handle) from the title, channel and transcript, asks YouTube
+autocomplete what people really search, then makes every clip's titles, description, hashtags and tags field carry those names
+(`app/metadata/seo.py`). Download All writes the Word guide and upload desk **first**, then renders the clips you choose (Top 5/8/12/All).

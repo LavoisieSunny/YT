@@ -234,7 +234,10 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 cur = "v_logo"
             # ---- sleek animated progress bar across the reel
             bar_y = (TOP - 4) if split else (OH - 10)
-            chain.append(f"[{cur}]drawbox=x=0:y={bar_y}:w='iw*t/{duration:.2f}':h=6:color=0xf59e0b@0.95:t=fill[vout]")
+            # (drawbox cannot use the clock `t` on every FFmpeg build: `t` there means thickness, and some builds refuse to start.
+            #  A thin coloured strip that slides in with overlay works everywhere.)
+            chain.append(f"color=c=0xf59e0b:s={OW}x6:r={FPS}:d={duration:.2f},format=rgba,colorchannelmixer=aa=0.95[pbar]")
+            chain.append(f"[{cur}][pbar]overlay=x='-w+w*t/{duration:.2f}':y={bar_y}:eof_action=pass[vout]")
             final_map = "[vout]"
 
             # ---- encode

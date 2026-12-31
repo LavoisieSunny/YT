@@ -92,6 +92,9 @@ def probe_video_metadata(video_source: str) -> Dict[str, Any]:
             "title": info.get("title", "Online Video"),
             "uploader": info.get("uploader") or info.get("channel") or info.get("creator") or "Content Creator",
             "thumbnail": info.get("thumbnail") or "",
+            "description": str(info.get("description") or "")[:1500], "uploader_id": info.get("uploader_id") or "",
+            "channel_url": info.get("channel_url") or info.get("uploader_url") or "", "tags": list(info.get("tags") or [])[:20],
+            "webpage_url": info.get("webpage_url") or video_source,
             "duration": duration, "formatted_duration": format_timestamp(duration), "is_live": False,
         }
     path = Path(video_source.strip('"'))

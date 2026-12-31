@@ -995,6 +995,10 @@
               <p style="margin: 4px 0 0; font-size: 12px; color: var(--text-muted);">Creates a folder named after the YouTube video with all rendered reels and one Word document containing titles, who to tag, descriptions &amp; hashtags.</p>
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
+              <label style="font-size:12px;color:var(--text-muted)">Render
+                <select id="cpDlCount" style="margin-left:4px"><option value="5">Top 5</option><option value="8" selected>Top 8</option><option value="12">Top 12</option><option value="0">All clips</option></select>
+              </label>
+              <button type="button" class="cp-btn cp-btn-ghost" id="cpGuideOnly" title="Titles, descriptions, hashtags and the upload desk in seconds. No videos are rendered.">Post guide only (instant)</button>
               <button type="button" class="cp-btn cp-btn-primary" id="cpDownloadAll">Download All Reels + Word (.docx)</button>
               <button type="button" class="cp-btn cp-btn-ghost cp-hidden" id="cpAllCancel">Cancel</button>
             </div>

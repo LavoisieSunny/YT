@@ -205,6 +205,23 @@ try:
     except ValueError:
         ok = True
     check("kids plan: an empty rhyme gives a clear error", ok)
+
+    # ---- progress bar must work on every FFmpeg build and really move
+    import subprocess as _sp
+    from app.clipper import reel as _reel
+    from PIL import Image as _Im
+    _reel.get_settings = lambda: {}
+    black = tmp / "black.mp4"
+    _sp.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1280x720:r=30:d=6", "-f", "lavfi", "-i", "sine=d=6", "-shortest", "-pix_fmt", "yuv420p", str(black)], check=True)
+    pb = tmp / "pbar.mp4"
+    _reel.render_reel(str(black), 0, 6, [(i * .5, i * .5 + .4, "hi") for i in range(10)], "Hook", layout="speaker_full", out_path=pb, draft=False, face_track=False, notes=[])
+    def _cover(t_):
+        _sp.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t_), "-i", str(pb), "-frames:v", "1", "-vf", "crop=1080:4:0:1911", str(tmp / "pb.png")], check=True)
+        im = _Im.open(tmp / "pb.png").convert("RGB")
+        xs = [x for x in range(im.size[0]) if im.getpixel((x, 1))[0] > 200 and im.getpixel((x, 1))[2] < 80]
+        return (max(xs) + 1) / im.size[0] if xs else 0.0
+    a_, b_ = _cover(1.5), _cover(4.5)
+    check("reel: progress bar renders on this FFmpeg and grows with time (25% -> 75%)", abs(a_ - 0.25) < 0.05 and abs(b_ - 0.75) < 0.05)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{ok_n} passed, {bad_n} failed")

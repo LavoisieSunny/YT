@@ -310,19 +310,22 @@
   }
 
   // ---------------------------------------------------------------- download all + Word (.docx)
-  async function downloadAllReels() {
+  async function downloadAllReels(guideOnly = false) {
     const a = state.analysis;
     if (!a || !a.clips || !a.clips.length) { toast('Analyze a video first.', true); return; }
     if ($('cpPerm').value === 'not_sure') { toast("Pick 'My own video' or 'I have permission' first", true); return; }
 
     const btn = $('cpDownloadAll'), cancel = $('cpAllCancel'), bar = $('cpAllBar'), fill = $('cpAllFill'), status = $('cpAllStatus'), resBox = $('cpAllResult');
     btn.disabled = true;
+    if ($('cpGuideOnly')) $('cpGuideOnly').disabled = true;
     cancel.classList.remove('cp-hidden');
     bar.classList.remove('cp-hidden');
     resBox.classList.add('cp-hidden');
     clear(resBox);
     fill.style.width = '3%';
-    status.textContent = `Preparing ${a.clips.length} reel(s)...`;
+    const topN = +$('cpDlCount').value;
+    const willRender = topN > 0 ? Math.min(topN, a.clips.length) : a.clips.length;
+    status.textContent = guideOnly ? 'Writing the post guide...' : `Writing the guide first, then rendering ${willRender} reel(s) (roughly ${Math.max(1, Math.round(willRender * 1.5))} min)...`;
 
     const payloadClips = a.clips.map((c) => {
       const ed = state.edits[c.clip_id];
@@ -356,13 +359,16 @@
         uploader: a.uploader || '',
         channel: channel(),
         source_permission: $('cpPerm').value,
+        top_n: topN, guide_only: guideOnly, seo: a.seo || {},
         clips: payloadClips,
       }, (p, m) => {
         fill.style.width = Math.max(3, p) + '%';
         status.textContent = m || `Rendering (${Math.round(p)}%)...`;
       }, state.allJob);
 
-      status.textContent = `Done! ${r.count} reel(s) saved with an upload desk.`;
+      const nFail = (r.failed || []).length;
+      status.textContent = r.guide_only ? 'Post guide ready. No videos were rendered.'
+        : `Done! ${r.count} of ${r.selected} reel(s) saved${nFail ? `, ${nFail} failed (see the guide)` : ''}${r.stopped ? ' (stopped early)' : ''}.`;
       resBox.classList.remove('cp-hidden');
       const openFolderBtn = h('button', {
         type: 'button',
@@ -371,13 +377,18 @@
         text: 'Open Folder',
         onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: r.folder, mode: 'folder' }) }).catch((e) => toast(e.message, true))
       });
+      const guideBtn = h('button', {
+        type: 'button', class: 'cp-btn cp-btn-primary cp-small', style: 'margin:8px 0 0 8px', text: 'Open Word guide',
+        onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: r.folder, mode: 'guide' }) }).catch((e) => toast(e.message, true))
+      });
       const deskBtn = h('button', {
         type: 'button', class: 'cp-btn cp-btn-primary cp-small', style: 'margin:8px 0 0 8px', text: 'Open Upload Desk',
         onclick: () => api('/api/clipper/open-desk', { method: 'POST', body: JSON.stringify({ folder: r.folder, mode: 'desk' }) }).catch((e) => toast(e.message, true))
       });
       resBox.append(
-        h('div', { text: `Saved ${r.count} video(s) with titles, descriptions and hashtags to: ${r.folder}` }),
-        openFolderBtn, deskBtn
+        h('div', { text: `${r.guide_only ? 'Guide' : `Saved ${r.count} video(s) and the guide`} in: ${r.folder}` }),
+        ...(nFail ? [h('div', { class: 'cp-hint', text: `Not rendered: ${r.failed.map((f) => '#' + f.clip + ' (' + f.error.slice(0, 60) + ')').join('; ')}` })] : []),
+        openFolderBtn, guideBtn, deskBtn
       );
       loadFolders();
     } catch (e) {
@@ -385,6 +396,7 @@
       if (e.message !== 'Cancelled') showError(e.message);
     } finally {
       btn.disabled = false;
+      if ($('cpGuideOnly')) $('cpGuideOnly').disabled = false;
       cancel.classList.add('cp-hidden');
     }
   }
@@ -411,7 +423,8 @@
   // ---------------------------------------------------------------- wiring
   loadFolders();
   $('cpAnalyze').addEventListener('click', startAnalysis);
-  if ($('cpDownloadAll')) $('cpDownloadAll').addEventListener('click', downloadAllReels);
+  if ($('cpDownloadAll')) $('cpDownloadAll').addEventListener('click', () => downloadAllReels(false));
+  if ($('cpGuideOnly')) $('cpGuideOnly').addEventListener('click', () => downloadAllReels(true));
   if ($('cpAllCancel')) $('cpAllCancel').addEventListener('click', () => cancelJob(state.allJob));
   $('cpSource').addEventListener('keydown', (e) => { if (e.key === 'Enter') startAnalysis(); });
   $('cpCancel').addEventListener('click', () => cancelJob(state.analyzeJob));

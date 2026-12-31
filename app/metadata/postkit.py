@@ -107,7 +107,7 @@ GEMINI_POSTKIT_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/mode
 
 
 def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", niche: str = "general", seeds: Sequence[str] = (),
-                     ig_limit: int = 5, source_title: str = "", provider: str = "auto", model: str = "") -> Dict:
+                     ig_limit: int = 5, source_title: str = "", provider: str = "auto", model: str = "", seo: Optional[Dict] = None) -> Dict:
     base = build_postkit(hook_title, text, niche, seeds, ig_limit, source_title)
 
     from app.config import get_settings
@@ -142,13 +142,20 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
             effective_provider = "gemini"
 
     niche_txt = {"worship": "worship / sermon", "kids": "kids songs", "motivation": "motivation"}.get(niche, "podcast clips")
+    seo_block = ""
+    if seo and (seo.get("primary") or seo.get("show")):
+        others = [p["name"] for p in seo.get("people", []) if p["name"] != seo.get("primary")]
+        seo_block = (f"SEO FACTS (real, use them): main person in this clip: {seo.get('primary') or '-'}; also in the video: {', '.join(others) or '-'}; "
+                     f"show/channel: {seo.get('show') or '-'} {seo.get('handle') or ''}; what people really search: {'; '.join(seo.get('phrases', [])[:8]) or '-'}.\n"
+                     f"TITLE RULES: put the main person's name ({seo.get('primary') or seo.get('show')}) in the FIRST 40 characters of at least 3 of the 5 titles, "
+                     "written naturally (e.g. 'Name on <topic>: <claim>'). Use the exact words people search. Description line 1 must hold the name and the main keyword.\n")
     prompt = f"""You are a YouTube Shorts and Instagram Reels growth editor for {niche_txt}. Write the posting kit for ONE vertical clip.
 Language: same as the speech (Hindi speech -> Hinglish in Latin letters; English -> English). Be truthful: never promise what the clip does not show.
 Clip hook: {hook_title}
-Source: {source_title}
+{seo_block}Source: {source_title}
 Transcript: {text[:2400]}
 Rules:
-- yt_titles: 3 options, each <=60 chars. The searchable topic keyword within the first 40 chars. A curiosity gap or bold claim the clip pays off. No ALL CAPS, at most one emoji.
+- yt_titles: 5 options, each <=65 chars; vary the angle (claim, question, number, "why", named-person angle). The searchable topic keyword within the first 40 chars. A curiosity gap or bold claim the clip pays off. No ALL CAPS, at most one emoji.
 - yt_description: <=600 chars. Line 1 = hook containing the keyword (it is all viewers see before 'more'). Then 2 short lines on what they will learn. Last line = one question that makes people comment. NO hashtags.
 - ig_hooks: 3 scroll-stoppers <=110 chars. ig_caption: <=450 chars, strong first line, 2-3 short value lines, one save/share/follow call to action. NO hashtags.
 - pinned_comment: one question to start replies, <=140 chars.
