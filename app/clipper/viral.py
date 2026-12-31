@@ -483,12 +483,15 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
     for n, chunk in enumerate(chunks):
         jobs.message(f"AI is reading the video ({n + 1}/{len(chunks)})")
         prompt = (f"You are a ruthless short-video editor{' for ' + niche if niche else ''}. Transcript lines are 'id|seconds|text'. "
-                  f"Find up to {want} moments that a stranger would watch to the end. Each must be AT MOST {max_len:.0f} seconds "
-                  "(shorter is better), open on a surprising claim, conflict, confession or sharp question, and INCLUDE its answer or punchline. "
-                  "start_id must be the line where the HOOK is SPOKEN (never a host lead-in or half a sentence); end_id must be the line that completes the payoff. "
-                  "Reject greetings, sponsors, generic advice, setup without payoff, and one idea repeated in different words. Return fewer, or none, rather than filler. "
+                  f"Find up to {want} moments that BOTH stop a stranger from scrolling in the first 2 seconds AND teach/deliver real value. "
+                  f"Each must be AT MOST {max_len:.0f} seconds (shorter is better). "
+                  "Every picked clip MUST have: "
+                  "(1) A scroll-stopping opening line at start_id (bold claim, counter-intuitive truth, surprising number, conflict, confession, or sharp question — NEVER 'and he wrote to him', 'so one day', host lead-ins, or mid-story narration); "
+                  "(2) Real informational/practical VALUE (a concrete takeaway, rule, mistake to avoid, mental model, or surprising fact a viewer can actually use — NEVER plain 'this happened then that happened' biography or boring narration); "
+                  "(3) Complete payoff by end_id. "
+                  "Reject greetings, sponsors, generic advice, setup without payoff, and plain storytelling with no lesson. Return fewer, or none, rather than filler. "
                   "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
-                  'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
+                  'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"value":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
                   + "\n".join(chunk))
         try:
             items = llm_json(api_key, prompt).get("clips", [])
@@ -506,14 +509,17 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
             start, end = segs[i]["start"], segs[j]["end"]
             if end - start > max_len or end - start < min(10.0, max_len):
                 continue                       # never cut a moment in half to make it fit
-            h, p, e, s = (max(0.0, min(10.0, _num(it.get(k), 5.0 if k == "emotion" else 0.0))) for k in ("hook", "payoff", "emotion", "standalone"))
-            rating = int(round(10 * (0.35 * h + 0.35 * p + 0.15 * e + 0.15 * s)))
-            if min(h, p, s) < 6:
-                rating = min(rating, 55)
+            h, v, p, e, s = (
+                max(0.0, min(10.0, _num(it.get(k), 6.0 if k == "value" else (5.0 if k == "emotion" else 0.0))))
+                for k in ("hook", "value", "payoff", "emotion", "standalone")
+            )
+            rating = int(round(10 * (0.30 * h + 0.30 * v + 0.20 * p + 0.10 * e + 0.10 * s)))
+            if min(h, v, p, s) < 6:
+                rating = min(rating, 50)
             win = segs[i:j + 1]
             out.append({"start": start, "end": end, "duration": end - start, "text": " ".join(x["text"] for x in win),
                         "words": [w for x in win for w in x["words"]], "raw": rating, "rating": max(20, min(99, rating)),
-                        "hook": h / 10, "value": p / 10, "flow": e / 10, "clarity": s / 10, "focus": s / 10,
+                        "hook": h / 10, "value": v / 10, "flow": e / 10, "clarity": s / 10, "focus": s / 10,
                         "i": i, "j": j, "hook_title": str(it.get("title", ""))[:70], "reason": "Why: " + str(it.get("reason", ""))[:160]})
     if not out and last_err is not None:
         raise last_err
@@ -523,11 +529,14 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
 def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
     """Second opinion: compare the shortlisted moments against EACH OTHER and throw out the weak ones."""
     body = "\n\n".join(f"[{k}] {c['duration']:.0f}s\n{c['text'][:1500]}" for k, c in enumerate(cands))
-    prompt = ("These are shortlisted clips from one podcast. You are a viewer with your thumb ready to swipe. Compare them with each other. "
-              "REJECT a clip that repeats one idea in different words, rambles with filler, takes more than 3 seconds to get interesting, "
-              "needs earlier context, or has no concrete story, surprising fact, real disagreement or emotional turn. A dramatic topic alone "
-              "is not enough. Rank only the survivors, best first; returning none is fine. 'title' must say exactly what the speaker claims, "
-              "never the opposite or more than was said; Hinglish if the speech is Hindi. 'score' 0-99, above 85 only for exceptional. "
+    prompt = ("These are shortlisted clips from one podcast. You are a ruthless Reels/Shorts viewer with your thumb ready to swipe in 2 seconds. "
+              "Compare them with each other and REJECT any clip that: "
+              "(1) starts with weak narration, mid-story setup ('and then he said...', 'his loan was rejected...'), or takes >3s to hook; "
+              "(2) is just biographical storytelling or an event with NO actionable takeaway, surprising fact, or valuable insight for the viewer; "
+              "(3) repeats one idea in different words, rambles with filler, or needs earlier context. "
+              "ONLY keep clips that BOTH grab attention on the very first line AND leave the viewer smarter (a concrete lesson, counter-intuitive truth, framework, or high-stakes insight). "
+              "Returning none is better than passing boring narration. 'title' must say exactly what the speaker claims, never more; Hinglish if Hindi speech. "
+              "'score' 0-99, above 85 ONLY if both the opening hook and the takeaway are exceptional. "
               'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + body)
     out: List[Dict] = []
     for it in (x for x in llm_json(api_key, prompt).get("ranked", []) if isinstance(x, dict)):
