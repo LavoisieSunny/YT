@@ -85,6 +85,14 @@ try:
     except FFmpegError:
         v_err = True
     check("verify_media: rejects missing output file", v_err)
+    from app.clipper.reel import render_reel
+    split_out = tmp / "split_card.mp4"
+    render_reel(str(src_p), 0.0, 4.0, [(0.2, 1.5, "first"), (1.5, 3.0, "second")],
+                hook_title="Split", layout="visual_split",
+                cards=[{"kind": "quote", "start": 0.3, "end": 3.8, "quote": "first second", "highlight": "first"}],
+                out_path=split_out, face_track=False)
+    check("reel: visual_split with quote card renders without NameError", split_out.exists() and split_out.stat().st_size > 1000)
+
     from app.agent_tools import list_tools
     tool_names = {t["name"] for t in list_tools()}
     check("agent: video_quick_edit, transcript_search, transcript_export registered",

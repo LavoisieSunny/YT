@@ -134,7 +134,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                             footage[len(card_files)] = clip; made.append(clip)
                         else:
                             c = dict(c, kind="stat", caption="")
-                    elif settings.get("use_hyperframes") and not c.get("cont"):
+                    elif get_settings().get("use_hyperframes") and not c.get("cont"):
                         from app.clipper.hyperframes import render_motion_card
                         hf_clip = render_motion_card(c, temp / f"hf_{stamp}_{i}.mp4", b - a, OW, BOT)
                         if hf_clip:
