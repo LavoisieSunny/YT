@@ -391,7 +391,7 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
               "Never invent facts or numbers. Hindi/Hinglish speech: on-screen text in Hinglish. Items max 30 chars, no emoji. "
               'JSON only: {"cards":[{"start":0,"kind":"flow","title":"","hl":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
     try:
-        raw = sorted(llm_json(api_key, prompt, 60).get("cards", []), key=lambda x: _num(x.get("start")))[:max_cards]
+        raw = sorted((x for x in llm_json(api_key, prompt, 60).get("cards", []) if isinstance(x, dict)), key=lambda x: _num(x.get("start")))[:max_cards]
     except Exception as e:
         logger.warning("AI visual plan failed: %s", e)
         return []

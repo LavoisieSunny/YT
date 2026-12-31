@@ -354,40 +354,115 @@ def _num(v, default: float = 0.0) -> float:
     return float(m.group()) if m else default
 
 
+def _as_dict(obj) -> Dict:
+    """A bare list (some models skip the wrapper object) is wrapped under the key the caller expects."""
+    if isinstance(obj, dict):
+        return obj
+    first = next((x for x in obj if isinstance(x, dict)), {}) if isinstance(obj, list) else {}
+    key = "clips" if "start_id" in first else "ranked" if ("score" in first and "id" in first) else "cards" if "kind" in first else "items"
+    return {key: [x for x in obj if isinstance(x, dict)]}
+
+
+def _salvage(t: str) -> str:
+    """A cut-off answer: keep everything up to the last complete element and close the brackets."""
+    stack, in_str, esc, snap = [], False, False, None
+    for i, ch in enumerate(t):
+        if in_str:
+            in_str = not (ch == '"' and not esc)
+            esc = (ch == "\\" and not esc)
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack:
+            stack.pop()
+            snap = (i + 1, "".join(reversed(stack)))
+    if not snap:
+        raise ValueError("no complete JSON element")
+    return re.sub(r",\s*$", "", t[:snap[0]]) + snap[1]
+
+
+def parse_llm_json(text: str) -> Dict:
+    """Tolerates code fences, chatter around the JSON, trailing commas, python-style quotes, cut-off answers and bare lists."""
+    t = re.sub(r"```(?:json)?", "", text or "").strip()
+    starts = [i for i in (t.find("{"), t.find("[")) if i >= 0]
+    if not starts:
+        raise ValueError("The AI answer contained no JSON")
+    t = t[min(starts):]
+    dec = json.JSONDecoder()
+    fixed = re.sub(r",\s*([}\]])", r"\1", t)
+    for cand in (t, fixed):
+        try:
+            return _as_dict(dec.raw_decode(cand)[0])
+        except ValueError:
+            pass
+    try:
+        import ast
+        py = re.sub(r"\bnull\b", "None", re.sub(r"\bfalse\b", "False", re.sub(r"\btrue\b", "True", fixed)))
+        return _as_dict(ast.literal_eval(py[: py.rindex("}") + 1] if py.lstrip().startswith("{") else py[: py.rindex("]") + 1]))
+    except (ValueError, SyntaxError):
+        pass
+    return _as_dict(dec.raw_decode(re.sub(r",\s*([}\]])", r"\1", _salvage(t)))[0])
+
+
 def llm_json(api_key: str, prompt: str, timeout: int = 90) -> Dict:
+    """One call to Claude or Gemini that returns parsed JSON. Busy servers are retried; a bad key fails at once;
+    an unreadable answer is retried on one other model only (it used to walk the whole model list three times)."""
     from app.config import get_settings
+    import time
     if api_key.startswith("sk-ant"):
-        r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-                          json={"model": get_settings().get("anthropic_model") or MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]})
-        r.raise_for_status()
-        text = "".join(b.get("text", "") for b in r.json()["content"])
-        return json.loads(text[text.index("{"): text.rindex("}") + 1])
+        last: Optional[Exception] = None
+        for attempt in range(3):
+            if attempt:
+                time.sleep(4 * attempt)
+            r = requests.post(URL, timeout=timeout, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                              json={"model": get_settings().get("anthropic_model") or MODEL, "max_tokens": 4000,
+                                    "messages": [{"role": "user", "content": prompt}]})
+            if r.status_code in (429, 500, 502, 503, 529):
+                last = requests.HTTPError(f"{r.status_code}: {r.text[:120]}", response=r)
+                continue
+            if r.status_code in (401, 403):
+                raise RuntimeError(f"Claude rejected the API key ({r.status_code}). Check it in Settings.")
+            r.raise_for_status()
+            return parse_llm_json("".join(b.get("text", "") for b in r.json()["content"]))
+        raise last or RuntimeError("Claude is busy; try again in a minute")
 
     primary = get_settings().get("gemini_model") or "gemini-3.8-flash"
-    candidates = []
-    for m in (primary, "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash"):
+    candidates: List[str] = []
+    for m in (primary, "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"):
         if m and m not in candidates:
             candidates.append(m)
     last_err: Optional[Exception] = None
-    import time
+    unreadable = 0
     for attempt in range(3):                 # a busy service is usually fine again a few seconds later
         if attempt:
             time.sleep(4 * attempt)
-        per_try = min(timeout, 40)
         for idx, model in enumerate(candidates):
             try:
                 r = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": api_key}, timeout=per_try if idx == 0 and len(candidates) > 1 else timeout,
+                    headers={"x-goog-api-key": api_key}, timeout=min(timeout, 40) if idx == 0 and len(candidates) > 1 else timeout,
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
                 )
+                if r.status_code in (401, 403):
+                    raise RuntimeError(f"Gemini rejected the API key ({r.status_code}). Check the key in Settings.") from None
                 if r.status_code in (404, 429, 500, 502, 503, 504):
                     last_err = requests.HTTPError(f"{r.status_code} for {model}: {r.text[:160]}", response=r)
                     logger.warning("Gemini model %s returned %s, trying fallback...", model, r.status_code)
                     continue
                 r.raise_for_status()
-                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return json.loads(text[text.index("{"): text.rindex("}") + 1])
+                try:
+                    return parse_llm_json(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+                except (ValueError, KeyError, IndexError) as e:
+                    last_err, unreadable = e, unreadable + 1
+                    logger.warning("Gemini model %s gave an unreadable answer (%s)", model, e)
+                    if unreadable >= 2:
+                        raise ValueError(f"The AI answered twice in a format that could not be read ({e}). Try again.") from None
+            except RuntimeError:
+                raise
+            except ValueError:
+                raise
             except Exception as e:
                 last_err = e
                 logger.warning("Gemini model %s failed (%s), trying fallback...", model, e)
@@ -421,7 +496,7 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
             last_err = e
             logger.warning("Scout chunk %d/%d failed: %s", n + 1, len(chunks), e)
             continue
-        for it in items:
+        for it in (x for x in items if isinstance(x, dict)):
             try:
                 i, j = int(_num(it["start_id"], -1)), int(_num(it["end_id"], -1))
             except (KeyError, TypeError):
@@ -455,7 +530,7 @@ def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
               "never the opposite or more than was said; Hinglish if the speech is Hindi. 'score' 0-99, above 85 only for exceptional. "
               'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + body)
     out: List[Dict] = []
-    for it in llm_json(api_key, prompt).get("ranked", []):
+    for it in (x for x in llm_json(api_key, prompt).get("ranked", []) if isinstance(x, dict)):
         k, score = int(_num(it.get("id"), -1)), max(0, min(99, int(_num(it.get("score"), 0))))
         if 0 <= k < len(cands) and score >= 60:
             out.append(dict(cands[k], rating=score, raw=score, hook_title=str(it.get("title", ""))[:70],

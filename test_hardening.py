@@ -152,6 +152,59 @@ try:
     d_own = (Path(own["folder"]) / "UPLOAD_DESK.html").read_text(encoding="utf-8")
     d_other = (Path(other["folder"]) / "UPLOAD_DESK.html").read_text(encoding="utf-8")
     check("rights: own video -> no warning; not-yours -> warning on every desk card", "Rights check" not in d_own and "Rights check" in d_other)
+
+    # ---- round 4: tolerant AI answers, bad key, kids plan cleanup
+    import logging, app.clipper.viral as vv, app.kids.studio as ks, app.clipper.visuals as vz
+    logging.disable(logging.CRITICAL)
+    vv.time = None
+    import time as _t
+    _real_sleep = _t.sleep; _t.sleep = lambda x: None
+    P = vv.parse_llm_json
+    check("parser: code fence, chatter, trailing comma, python quotes", all(P(x) == {"clips": [{"a": 1}]} for x in ('```json\n{"clips":[{"a":1}]}\n```', 'Here:\n{"clips":[{"a":1}]}\nBye', '{"clips":[{"a":1},]}', "{'clips': [{'a': 1}]}")))
+    check("parser: bare list keeps every item and is wrapped", P('[{"start_id":1,"end_id":2},{"start_id":5,"end_id":8}]') == {"clips": [{"start_id": 1, "end_id": 2}, {"start_id": 5, "end_id": 8}]})
+    check("parser: cut-off answers keep the complete items", P('{"clips":[{"a":1},{"a":2},{"a":3') == {"clips": [{"a": 1}, {"a": 2}]} and P('{"clips":[{"t":"ok"},{"t":"cut off he') == {"clips": [{"t": "ok"}]})
+    class Rsp:
+        def __init__(s, t, code=200): s.t, s.status_code, s.text = t, code, t
+        def raise_for_status(s): pass
+        def json(s): return {"candidates": [{"content": {"parts": [{"text": s.t}]}}]}
+    n = [0]
+    vv.requests.post = lambda url, **k: (n.__setitem__(0, n[0] + 1), Rsp("I cannot help"))[1]
+    try:
+        vv.llm_json("AIza-x", "p"); ok = False
+    except ValueError:
+        ok = True
+    check("llm: an unreadable answer costs 2 calls, not 15", ok and n[0] == 2)
+    vv.requests.post = lambda url, **k: Rsp("x", 403)
+    try:
+        vv.llm_json("AIza-x", "p"); msg = ""
+    except RuntimeError as e:
+        msg = str(e)
+    check("llm: rejected key fails at once with a clear message", "rejected the API key" in msg)
+    _t.sleep = _real_sleep; logging.disable(logging.NOTSET)
+    vv.llm_json = lambda *a, **k: {"clips": ["junk", 5, None, {"start_id": 0, "end_id": 3, "hook": 9, "payoff": 9, "emotion": 8, "standalone": 9}], "ranked": ["x", {"id": 0, "score": 80, "title": "t"}]}
+    r = vv.find_moments([(i * .5, i * .5 + .4, "word." if i % 10 == 9 else "word") for i in range(600)], 45, 5, 300, api_key="k")
+    check("clipper: non-dict items in the AI answer are skipped, not fatal", r["engine"] in ("gemini", "claude") and len(r["clips"]) == 1)
+    vz.get_settings = lambda: {"pexels_api_key": "x"}
+    vv.llm_json = lambda *a, **k: {"cards": ["junk", None, {"start": 0, "kind": "flow", "title": "T", "items": ["a", "b", "c"]}]}
+    check("cards: junk items skipped", [c_["kind"] for c_ in vz.plan_cards([(i * .5, i * .5 + .4, "w") for i in range(30)], 15, "k")] == ["flow"])
+    prof = {"mode": "major", "brightness": "bright", "energy": "lively", "phrase_beats": [8] * 12, "bpm": 100}
+    ks.get_settings = lambda: {"gemini_api_key": "k"}
+    LL = lambda s: {"line": s, "scene": "x " + s, "action": False}
+    shapes = {"strings": {"verses": [["a", "b", "c", "d"]], "chorus": ["s", "t"]}, "chorus dict": {"verses": [[LL("a"), LL("b")]], "chorus": LL("s")},
+              "no scene": {"verses": [[{"line": "a"}, {"line": "b"}]], "chorus": [{"line": "s"}]}, "flat": {"verses": [LL("a"), LL("b"), LL("c"), LL("d")], "chorus": [LL("s")]},
+              "odd verse": {"verses": [[LL("a"), LL("b"), LL("c")]], "chorus": [LL("s"), LL("t")]}}
+    good = 0
+    for name, plan in shapes.items():
+        ks.llm_json = lambda *a, plan=plan, **k: plan
+        tl2 = ks.build_timeline(ks.plan_song(prof, "claps", "en", 2, ""))
+        good += len(tl2) % 2 == 0 and all(x["line"] and x["scene"] for x in tl2)
+    check("kids plan: 5 odd AI shapes all become whole rhyme pairs with scenes", good == 5)
+    ks.llm_json = lambda *a, **k: {"verses": [[{"line": "", "scene": ""}]], "chorus": [LL("s")]}
+    try:
+        ks.plan_song(prof, "claps", "en", 2, ""); ok = False
+    except ValueError:
+        ok = True
+    check("kids plan: an empty rhyme gives a clear error", ok)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{ok_n} passed, {bad_n} failed")

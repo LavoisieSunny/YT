@@ -36,6 +36,45 @@ ACTION = re.compile(r"\b(clap|jump|dance|wave|spin|stomp|hop|wiggle|shake|tap|no
 
 
 # ----------------------------------------------------------------------------- 1. words + pictures plan
+def _lines(raw, characters: str) -> List[Dict]:
+    """Lines as {line, scene, action}. Accepts strings, one dict, missing scenes, 'yes'/'true' actions; drops empty lines."""
+    out: List[Dict] = []
+    for x in ([raw] if isinstance(raw, (dict, str)) else (raw or [])):
+        x = {"line": x} if isinstance(x, str) else x
+        if not isinstance(x, dict):
+            continue
+        line = " ".join(str(x.get("line") or x.get("text") or "").split())[:120]
+        if line:
+            out.append({"line": line, "scene": " ".join(str(x.get("scene") or x.get("image") or "").split())[:240] or f"{characters}: {line}",
+                        "action": str(x.get("action")).strip().lower() in ("true", "yes", "1")})
+    return out
+
+
+def clean_plan(p: Dict) -> Dict:
+    """Make whatever the AI returned safe to build from: whole rhyme pairs, no blank lines, no unsafe words."""
+    if not isinstance(p, dict):
+        raise ValueError("The AI answer was not a rhyme plan. Try again.")
+    chars = str(p.get("characters") or DEFAULT_CAST)[:300]
+    raw = p.get("verses") or []
+    if raw and all(isinstance(v, (dict, str)) for v in raw):            # one flat list of lines: cut it into verses of 4
+        flat = _lines(raw, chars)
+        raw = [flat[i:i + 4] for i in range(0, len(flat), 4)]
+    verses = []
+    for v in raw:
+        ls = _lines(v, chars)
+        ls = ls[: len(ls) - len(ls) % 2]                                 # rhyme pairs: an odd last line is dropped
+        if len(ls) >= 2:
+            verses.append(ls)
+    chorus = _lines(p.get("chorus"), chars)[:4]
+    if len(chorus) % 2:
+        chorus = chorus + chorus[-1:]                                    # a one-line chorus is sung twice
+    if not verses or not chorus:
+        raise ValueError("The AI rhyme came back incomplete. Try again.")
+    if any(BLOCK.search(x["line"] + " " + x["scene"]) for v in verses for x in v + chorus):
+        raise ValueError("The lyrics failed the child-safety check. Try again.")
+    return {**p, "characters": chars, "verses": verses, "chorus": chorus}
+
+
 def plan_song(profile: Dict, topic: str, lang: str, n_verses: int, ref_title: str = "") -> Dict:
     key = (get_settings().get("gemini_api_key") or get_settings().get("anthropic_api_key") or "").strip()
     if not key:
@@ -53,13 +92,9 @@ def plan_song(profile: Dict, topic: str, lang: str, n_verses: int, ref_title: st
               "under 20 words, subject centred, no text in the image. "
               'JSON only: {"title":"max 50 chars","characters":"","verses":[[{"line":"","scene":"","action":false}]],'
               '"chorus":[{"line":"","scene":"","action":false}],"concept":"one word"}')
-    p = llm_json(key, prompt, 90)
-    verses, chorus = p.get("verses") or [], p.get("chorus") or []
-    if len(verses) < 1 or len(chorus) < 1 or any(BLOCK.search(str(x.get("line", "")) + " " + str(x.get("scene", ""))) for v in verses for x in v + chorus):
-        raise ValueError("The lyrics failed the child-safety check or came back incomplete. Try again.")
+    p = clean_plan(llm_json(key, prompt, 90))
     p["beats_per_line"] = beats
-    p["verses"] = verses[:n_verses]
-    p["characters"] = str(p.get("characters") or DEFAULT_CAST)[:300]
+    p["verses"] = p["verses"][:n_verses]
     return p
 
 
