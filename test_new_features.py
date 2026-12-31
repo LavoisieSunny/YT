@@ -58,8 +58,35 @@ try:
     q_html = hf.card_to_html({"kind": "quote", "title": "Fear is unexamined preparation", "hl": "Fear"}, 4.0)
     f_html = hf.card_to_html({"kind": "flow", "title": "Loop", "items": ["Fear", "Prep", "Calm"]}, 4.0)
     check("hyperframes: generates animated HTML for quote and flow cards", "hyperframes:duration" in q_html and "w hl" in q_html and "flow-box" in f_html)
+    _orig_which = hf.shutil.which
     hf.shutil.which = lambda *a: None
-    check("hyperframes: returns None cleanly when Node/CLI is not installed", hf.render_motion_card({"kind": "stat", "title": "3x"}, tmp / "hf.mp4", 3.0) is None)
+    try:
+        check("hyperframes: returns None cleanly when Node/CLI is not installed", hf.render_motion_card({"kind": "stat", "title": "3x"}, tmp / "hf.mp4", 3.0) is None)
+    finally:
+        hf.shutil.which = _orig_which
+
+    # Probe->Edit->Verify, caption-synced pause removal, and quick_edit_video
+    from app.clipper.pacing import find_keep_segments, remap_words, compact_clip_pauses, quick_edit_video
+    from app.utils.ffmpeg_utils import verify_media, FFmpegError
+    keeps = find_keep_segments([(0.2, 1.5, "hello"), (4.0, 5.5, "world")], 6.0, min_gap=0.75)
+    remapped = remap_words([(0.2, 1.5, "hello"), (4.0, 5.5, "world")], keeps)
+    check("pacing: pause > 0.75s removed and word timestamps remapped in sync", len(keeps) == 2 and remapped[1][0] < 2.0)
+    src_p = tmp / "pauses.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:d=6", "-filter_complex",
+                    "[1:a]volume=enable='between(t,1.8,3.8)':volume=0[a]", "-map", "0:v", "-map", "[a]",
+                    "-shortest", "-pix_fmt", "yuv420p", str(src_p)], check=True)
+    _, _, new_d, rw, n_g = compact_clip_pauses(str(src_p), 0.0, 6.0, [(0.2, 1.5, "first"), (4.0, 5.5, "second")], tmp / "paced.mp4")
+    check("pacing: compact_clip_pauses shortens video and verifies output", n_g == 1 and new_d < 4.5 and len(rw) == 2)
+    qe = quick_edit_video(str(src_p), tmp / "qe.mp4", start=0.0, duration=6.0, remove_pauses=True, vertical_9x16=True)
+    check("quick_edit: trims pauses, crops 9:16, normalizes, and passes verify_media", qe["width"] == 1080 and qe["height"] == 1920 and qe["pauses_removed"] >= 1)
+    try:
+        verify_media(tmp / "missing.mp4"); v_err = False
+    except FFmpegError:
+        v_err = True
+    check("verify_media: rejects missing output file", v_err)
+    from app.agent_tools import list_tools
+    check("agent: video_quick_edit registered", any(t["name"] == "video_quick_edit" for t in list_tools()))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{passed} passed, {failed} failed")

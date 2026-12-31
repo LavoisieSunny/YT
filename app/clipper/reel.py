@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app import jobs
 from app.clipper.broll import fetch_broll
+from app.clipper.pacing import compact_clip_pauses
 from app.clipper.reframe import plan_reframe, speaker_filters
 from app.clipper.engine import _SUB_STYLES, _cues_from_words, _transcribe_words, detect_active_speaker_crop, get_temp_dir
 from app.clipper.source import get_clip_source
@@ -20,8 +21,8 @@ from app.clipper.transcript import devanagari_to_hinglish
 from app.clipper.visuals import plan_cards, render_card, _has_devanagari
 from app.config import BASE_DIR, get_settings
 from app.utils.ffmpeg_utils import (ensure_disk, even_cues, ffmpeg_threads, filter_path, find_font, heavy_job, probe,
-                                    run_ffmpeg, safe_unlink, strip_emoji, wrap_text, write_ass, write_ass_events,
-                                    write_text_file)
+                                    run_ffmpeg, safe_unlink, strip_emoji, verify_media, wrap_text, write_ass,
+                                    write_ass_events, write_text_file)
 from app.utils.sync_tools import karaoke_events
 
 logger = logging.getLogger("clipper.reel")
@@ -53,7 +54,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 caption_mode: str = "auto", custom_text: str = "", visuals: bool = True,
                 cards: Optional[List[Dict]] = None, out_path: Optional[Path] = None, draft: bool = False,
                 face_track: bool = True, burn_hook: bool = True, notes: Optional[List[str]] = None,
-                cache_dir: Optional[Path] = None) -> Dict:
+                cache_dir: Optional[Path] = None, tighten_pauses: Optional[bool] = None) -> Dict:
     notes = notes if notes is not None else []
     duration = max(5.0, min(float(duration), 180.0))
     if draft:
@@ -92,6 +93,16 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 hook_title = devanagari_to_hinglish(hook_title)
             hindi = False
             words = [(a, b, t.replace(">>", "").strip()) for a, b, t in words if t.replace(">>", "").strip()]
+            do_tighten = bool(get_settings().get("tighten_pauses", False)) if tighten_pauses is None else bool(tighten_pauses)
+            if do_tighten and words and not draft:
+                paced_mp4 = temp / f"paced_{stamp}.mp4"
+                new_src, new_seek, new_dur, new_words, n_gaps = compact_clip_pauses(
+                    src, seek, duration, words, paced_mp4, has_audio=bool(info.get("has_audio"))
+                )
+                if n_gaps > 0:
+                    made.append(paced_mp4)
+                    src, seek, duration, words = new_src, new_seek, new_dur, new_words
+                    notes.append(f"Removed {n_gaps} silent pause(s) with synced captions.")
 
             # ---- visual cards & B-roll PiP
             used_layout = layout
@@ -276,8 +287,7 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                      "-pix_fmt", "yuv420p", "-r", str(FPS), *audio, "-movflags", "+faststart", "-threads", str(ffmpeg_threads()), str(out_path.resolve())]
             with jobs.span(30, 95):
                 run_ffmpeg(args, what="Reel render", cwd=temp, expected=duration)
-            if not out_path.exists() or out_path.stat().st_size == 0:
-                raise RuntimeError("Render failed: output was not created.")
+            verify_media(out_path, expected_width=OW, expected_height=OH, require_audio=bool(info.get("has_audio")))
             if info.get("has_audio") and not draft:
                 try:
                     from app.video_studio.pro_editor import mix_sfx_at_timestamps, SFX_DIR

@@ -4,6 +4,7 @@ future agent both read this one registry, so nothing else needs to change.
     GET  /api/agent/tools            -> [{name, description, input_schema}]
     POST /api/agent/call {name, args} -> result (long jobs return {"job_id": ...}; poll /api/jobs/<id>)
 """
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict
 
@@ -30,6 +31,39 @@ def _folder(pid: str) -> str:
 def _main():
     import app.main as m
     return m
+
+
+def _quick_edit(a: Dict[str, Any]) -> Dict[str, Any]:
+    from app.clipper.pacing import quick_edit_video
+    from app.config import get_download_dir
+
+    src_raw = str(a.get("video_path") or "").strip()
+    if not src_raw:
+        raise ValueError("video_path is required")
+    src_path = Path(src_raw).expanduser().resolve()
+    allowed_roots = [Path.home().resolve(), get_download_dir().resolve()]
+    if not any(src_path == root or root in src_path.parents for root in allowed_roots):
+        raise ValueError("video_path must be inside your user folder or download folder")
+    if not src_path.is_file():
+        raise ValueError(f"Video file not found: {src_path}")
+
+    out_raw = str(a.get("out_path") or "").strip()
+    if out_raw:
+        out_mp4 = Path(out_raw).expanduser().resolve()
+        if not any(out_mp4 == root or root in out_mp4.parents for root in allowed_roots):
+            raise ValueError("out_path must be inside your user folder or download folder")
+    else:
+        out_mp4 = get_download_dir() / "Quick_Edits" / f"{src_path.stem}_edit_{int(time.time())}.mp4"
+
+    return quick_edit_video(
+        str(src_path),
+        out_mp4,
+        start=float(a.get("start") or 0),
+        duration=float(a.get("duration") or 0),
+        remove_pauses=bool(a.get("remove_pauses", False)),
+        vertical_9x16=bool(a.get("vertical_9x16", False)),
+        normalize_lufs=bool(a.get("normalize_lufs", True)),
+    )
 
 
 TOOLS: Dict[str, Dict[str, Any]] = {
@@ -60,6 +94,13 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "run": lambda a: _main().api_clipper_download_all(_main().DownloadAllClipsRequest(
             analysis_id=a["analysis_id"], video_source=a["video_source"], video_title=a.get("video_title", ""),
             clips=a["clips"], background=True))},
+    "video_quick_edit": {
+        "description": "Offline FFmpeg edit (Probe -> Edit -> Verify, no cloud/API keys): trim, remove silent pauses, normalize loudness (-14 LUFS), and optionally crop to 9:16 vertical. Returns a job id.",
+        "input_schema": {"type": "object", "properties": {
+            "video_path": {"type": "string"}, "start": {"type": "number"}, "duration": {"type": "number"},
+            "remove_pauses": {"type": "boolean"}, "vertical_9x16": {"type": "boolean"}, "normalize_lufs": {"type": "boolean"},
+            "out_path": {"type": "string"}}, "required": ["video_path"]},
+        "run": lambda a: {"job_id": jobs.submit(lambda: _quick_edit(a), "Quick video edit")}},
     "kids_create_project": {
         "description": "Make a kids rhyme: learn a reference link, write an original rhyme, sing it, draw it, render one full video "
                        "and 2-3 vertical reels, and write the titles/hashtags/descriptions guide. Returns a job id.",
@@ -85,6 +126,23 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                          "windows": {"type": "array", "items": {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}}}},
                          "required": ["id"]},
         "run": lambda a: {"job_id": jobs.submit(lambda: studio.recut_reels(_folder(a["id"]), int(a.get("reels", 3)), a.get("windows")), "Re-cut reels")}},
+    "video_quick_edit": {
+        "description": "Offline FFmpeg quick edit (Probe -> Edit -> Verify): trim, remove silent pauses, crop to 9:16 vertical, and normalize to -14 LUFS.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "video_path": {"type": "string", "description": "Path to local video file"},
+                "out_path": {"type": "string", "description": "Optional output .mp4 path"},
+                "start": {"type": "number", "description": "Start time in seconds (default 0)"},
+                "duration": {"type": "number", "description": "Duration in seconds (0 = until end)"},
+                "remove_pauses": {"type": "boolean", "description": "Cut silent gaps >= 0.7s"},
+                "vertical_9x16": {"type": "boolean", "description": "Center-crop to 1080x1920 vertical"},
+                "normalize_lufs": {"type": "boolean", "description": "Normalize audio to -14 LUFS (default true)"},
+            },
+            "required": ["video_path"],
+        },
+        "run": _quick_edit,
+    },
 }
 
 

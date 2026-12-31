@@ -204,6 +204,26 @@ def probe(path: str) -> Dict:
     }
 
 
+def verify_media(path, expected_width: int = 0, expected_height: int = 0,
+                 require_audio: bool = False, min_duration: float = 0.3) -> Dict:
+    """Probe a rendered file to verify streams, resolution, and duration (Probe -> Edit -> Verify)."""
+    p = Path(path)
+    if not p.exists() or p.stat().st_size == 0:
+        raise FFmpegError(f"Output file was not created or is empty: {p.name}")
+    info = probe(str(p))
+    if not info["has_video"] or info["width"] <= 0 or info["height"] <= 0:
+        raise FFmpegError(f"Rendered file has no valid video stream: {p.name}")
+    if info["duration"] < min_duration:
+        raise FFmpegError(f"Rendered file is too short ({info['duration']:.2f}s): {p.name}")
+    if expected_width and info["width"] != expected_width:
+        raise FFmpegError(f"Unexpected width {info['width']} (expected {expected_width}): {p.name}")
+    if expected_height and info["height"] != expected_height:
+        raise FFmpegError(f"Unexpected height {info['height']} (expected {expected_height}): {p.name}")
+    if require_audio and not info["has_audio"]:
+        raise FFmpegError(f"Rendered file is missing audio track: {p.name}")
+    return info
+
+
 def probe_duration(path: str, default: float = 0.0) -> float:
     try:
         return probe(path)["duration"] or default
