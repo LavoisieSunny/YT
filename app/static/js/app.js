@@ -2044,6 +2044,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnSaveRadarApiKey = document.getElementById('btnSaveRadarApiKey');
   const geminiKeyInput = document.getElementById('geminiKeyInput');
   const pexelsKeyInput = document.getElementById('pexelsKeyInput');
+  const pixabayKeyInput = document.getElementById('pixabayKeyInput');
   const logoPathInput = document.getElementById('logoPathInput');
   const logoPositionSelect = document.getElementById('logoPositionSelect');
   const logoOpacityInput = document.getElementById('logoOpacityInput');
@@ -2081,6 +2082,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (pexelsKeyInput && s.pexels_api_key_set) {
           pexelsKeyInput.placeholder = "Saved ✓ (enter new to update)";
           pexelsKeyInput.value = "";
+        }
+        if (pixabayKeyInput && s.pixabay_api_key_set) {
+          pixabayKeyInput.placeholder = "Saved ✓ (enter new to update)";
+          pixabayKeyInput.value = "";
         }
         if (geminiModelSelect && s.gemini_model) {
           geminiModelSelect.value = s.gemini_model;
@@ -2141,6 +2146,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (logoOpacityInput && logoOpacityInput.value) { payload.logo_opacity = parseInt(logoOpacityInput.value, 10); }
       if (pexelsKeyInput && pexelsKeyInput.value.trim()) {
         payload.pexels_api_key = pexelsKeyInput.value.trim();
+      }
+      if (pixabayKeyInput && pixabayKeyInput.value.trim()) {
+        payload.pixabay_api_key = pixabayKeyInput.value.trim();
       }
       if (geminiModelSelect) {
         payload.gemini_model = geminiModelSelect.value;

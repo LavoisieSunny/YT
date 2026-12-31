@@ -72,6 +72,7 @@ _SETTINGS_SCHEMA = {
     "ig_hashtag_limit": (int, 5),
     "youtube_api_key": (str, ""),
     "pexels_api_key": (str, ""),
+    "pixabay_api_key": (str, ""),
     "song_api_url": (str, ""),
     "style_zoom_every": (int, 8),          # punch-in zoom toggles twice per period, in seconds (0 = off)
     "style_zoom_percent": (int, 8),

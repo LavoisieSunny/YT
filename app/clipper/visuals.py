@@ -378,7 +378,8 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
     if not api_key or not words:
         return []
     from app.clipper.viral import llm_json, _num
-    stock = bool((get_settings().get("pexels_api_key") or "").strip())
+    cfg = get_settings()
+    stock = bool((cfg.get("pexels_api_key") or "").strip() or (cfg.get("pixabay_api_key") or "").strip())
     speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
     spoken = " ".join(t for _, _, t in words)
     heard = set(re.sub(r"\W", "", t.lower()) for _, _, t in words)
