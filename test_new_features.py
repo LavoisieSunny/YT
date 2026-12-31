@@ -86,7 +86,37 @@ try:
         v_err = True
     check("verify_media: rejects missing output file", v_err)
     from app.agent_tools import list_tools
-    check("agent: video_quick_edit registered", any(t["name"] == "video_quick_edit" for t in list_tools()))
+    tool_names = {t["name"] for t in list_tools()}
+    check("agent: video_quick_edit, transcript_search, transcript_export registered",
+          {"video_quick_edit", "transcript_search", "transcript_export"}.issubset(tool_names))
+
+    # Transcription-skill features: search, vocab/corrections, validation, export, quiet-point chunking
+    from app.clipper.transcript_tools import (
+        apply_corrections, build_initial_prompt, export_transcript, find_in_transcript, split_audio_at_pauses, validate_words
+    )
+    sample_w = [(0.1, 0.5, "Raj"), (0.5, 0.9, "Shamani,"), (0.9, 1.4, "welcomes"), (1.4, 2.0, "Gaurav"), (2.0, 2.5, "Gill.")]
+    hits_norm = find_in_transcript(sample_w, "raj shamani")
+    hits_fuzz = find_in_transcript(sample_w, "gorav gil", fuzzy=0.7)
+    check("transcript_search: exact/normalized & fuzzy phrase search",
+          len(hits_norm) == 1 and hits_norm[0]["start"] == 0.1 and hits_norm[0]["end"] == 0.9 and len(hits_fuzz) == 1)
+    pr = build_initial_prompt(title="How Raj Shamani built Figuring Out", uploader="Raj Shamani")
+    corr_w, n_corr = apply_corrections(sample_w, [{"from": "Gaurav", "to": "Gaurav"}])
+    corr_w2, n_corr2 = apply_corrections(sample_w, [{"from": "Gill", "to": "Gil"}])
+    check("transcript_vocab: initial_prompt & post-ASR corrections",
+          "Raj" in pr and "Figuring" in pr and n_corr == 0 and n_corr2 == 1 and corr_w2[4][2] == "Gil.")
+    vw = validate_words([(-0.5, -0.1, "bad"), (1.0, 0.8, "flip"), (1.5, 2.2, "ok")], duration=2.0)
+    check("transcript_validate: clamps negative/inverted/out-of-bounds timestamps",
+          len(vw) == 3 and vw[0][0] == 0.0 and vw[1][1] > vw[1][0] and vw[2][1] == 2.0)
+    srt_txt = export_transcript(sample_w, "srt")
+    vtt_txt = export_transcript(sample_w, "vtt")
+    check("transcript_export: produces valid SRT and WebVTT",
+          "00:00:00,100 -->" in srt_txt and vtt_txt.startswith("WEBVTT") and "00:00:00.100 -->" in vtt_txt)
+    wav_p = tmp / "long_silence.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:d=5",
+                    "-af", "volume=enable='between(t,2.0,3.0)':volume=0", "-ac", "1", "-ar", "16000", str(wav_p)], check=True)
+    c_bounds = split_audio_at_pauses(wav_p, chunk_seconds=2.5, search_seconds=1.0, window_seconds=0.2)
+    check("transcript_chunking: splits at quiet gap near target boundary",
+          len(c_bounds) >= 2 and 1.8 <= c_bounds[0][1] <= 3.2 and c_bounds[1][0] == c_bounds[0][1])
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{passed} passed, {failed} failed")

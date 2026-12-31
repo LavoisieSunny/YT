@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from app.config import DATA_DIR
-from app.utils.ffmpeg_utils import ffmpeg_threads
+from app.clipper.transcript_tools import split_audio_at_pauses, validate_words
+from app.utils.ffmpeg_utils import ffmpeg_threads, probe, run_ffmpeg, safe_unlink
 
 logger = logging.getLogger("clipper.transcript")
 Word = Tuple[float, float, str]
@@ -209,16 +210,77 @@ def whisper_available() -> bool:
         return False
 
 
+def _chunk_cache_path(audio_id: str, idx: int, model_name: str, language: Optional[str], prompt: str) -> Path:
+    sig = hashlib.sha1(f"{audio_id}|{idx}|{model_name}|{language or ''}|{prompt}".encode()).hexdigest()[:16]
+    return CACHE_DIR / "chunks" / f"{sig}.json"
+
+
 def transcribe_audio(path: str, model_name: str = "base", language: Optional[str] = None,
-                     on_progress: Optional[Callable[[float], None]] = None) -> Dict:
-    """Local transcription with word timestamps.  CPU int8, greedy decoding = fastest and lowest RAM."""
+                     on_progress: Optional[Callable[[float], None]] = None,
+                     initial_prompt: Optional[str] = None, chunk_seconds: float = 600.0,
+                     offline: bool = False) -> Dict:
+    """Local transcription with word timestamps, optional initial_prompt, and resumable quiet-point chunking."""
     from faster_whisper import WhisperModel          # ImportError is handled by the caller with a clear message
+    prompt = (initial_prompt or "").strip()
+    info_probe = probe(path)
+    total = float(info_probe.get("duration") or 0.0)
+    kw: Dict = {"language": language, "word_timestamps": True, "vad_filter": True,
+                "beam_size": 1, "condition_on_previous_text": False}
+    if prompt:
+        kw["initial_prompt"] = prompt
+
     model = None
+    temp_wav: Optional[Path] = None
     try:
-        model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=max(1, ffmpeg_threads()))
-        segments, info = model.transcribe(path, language=language, word_timestamps=True, vad_filter=True,
-                                          beam_size=1, condition_on_previous_text=False)
-        total = float(getattr(info, "duration", 0) or 0)
+        model = WhisperModel(model_name, device="cpu", compute_type="int8",
+                             cpu_threads=max(1, ffmpeg_threads()), local_files_only=offline)
+
+        # Long recordings (> 1.5x chunk_seconds): split at quiet points & cache each chunk for resume
+        if chunk_seconds > 0 and total > chunk_seconds * 1.5:
+            p = Path(path)
+            st = p.stat() if p.exists() else None
+            audio_id = source_key(str(p), st.st_size if st else 0, st.st_mtime if st else 0.0)
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            temp_wav = CACHE_DIR / f"tmp_{audio_id}_{int(time.time() * 1000)}.wav"
+            run_ffmpeg(["-i", str(p.resolve()), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                        str(temp_wav)], what="Audio prep for chunked transcription")
+            chunks = split_audio_at_pauses(temp_wav, chunk_seconds=chunk_seconds)
+            all_words: List[Word] = []
+            det_lang = language or "en"
+            (CACHE_DIR / "chunks").mkdir(parents=True, exist_ok=True)
+            for idx, (cs, ce) in enumerate(chunks):
+                cpath = _chunk_cache_path(audio_id, idx, model_name, language, prompt)
+                chunk_words: Optional[List[Word]] = None
+                if cpath.exists():
+                    try:
+                        cdata = json.loads(cpath.read_text(encoding="utf-8"))
+                        chunk_words = [(float(a), float(b), str(t)) for a, b, t in cdata.get("words", [])]
+                        det_lang = cdata.get("language") or det_lang
+                    except Exception:
+                        chunk_words = None
+                if chunk_words is None:
+                    cwav = CACHE_DIR / f"tmp_{audio_id}_c{idx}.wav"
+                    try:
+                        run_ffmpeg(["-ss", f"{cs:.3f}", "-t", f"{max(0.1, ce - cs):.3f}", "-i", str(temp_wav),
+                                    "-c", "copy", str(cwav)], what=f"Chunk {idx + 1}/{len(chunks)}")
+                        segments, info = model.transcribe(str(cwav), **kw)
+                        det_lang = getattr(info, "language", det_lang) or det_lang
+                        chunk_words = []
+                        for seg in segments:
+                            for w in (seg.words or []):
+                                t = _clean(w.word)
+                                if t and not _NOISE.match(t):
+                                    chunk_words.append((round(cs + float(w.start), 3), round(cs + float(w.end), 3), t))
+                        cpath.write_text(json.dumps({"words": chunk_words, "language": det_lang}, ensure_ascii=False), encoding="utf-8")
+                    finally:
+                        safe_unlink(cwav)
+                all_words.extend(chunk_words)
+                if on_progress:
+                    on_progress(min(1.0, (idx + 1) / max(1, len(chunks))))
+            return {"words": validate_words(all_words, duration=total), "language": det_lang, "source": "whisper_chunked"}
+
+        segments, info = model.transcribe(path, **kw)
+        total = float(getattr(info, "duration", 0) or total or 0)
         words: List[Word] = []
         for seg in segments:
             for w in (seg.words or []):
@@ -227,8 +289,10 @@ def transcribe_audio(path: str, model_name: str = "base", language: Optional[str
                     words.append((float(w.start), float(w.end), t))
             if on_progress and total:
                 on_progress(min(1.0, float(seg.end) / total))
-        return {"words": words, "language": getattr(info, "language", language or "en"), "source": "whisper"}
+        return {"words": validate_words(words, duration=total), "language": getattr(info, "language", language or "en"), "source": "whisper"}
     finally:
+        if temp_wav is not None:
+            safe_unlink(temp_wav)
         del model
         gc.collect()
 

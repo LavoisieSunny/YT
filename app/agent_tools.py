@@ -66,6 +66,51 @@ def _quick_edit(a: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def _load_words(a: Dict[str, Any]):
+    from app.clipper.transcript import load_cached, source_key
+    key = str(a.get("transcript_key") or "").strip()
+    if not key:
+        src = str(a.get("source") or "").strip()
+        if not src:
+            raise ValueError("source or transcript_key is required")
+        p = Path(src)
+        if p.exists() and p.is_file():
+            st = p.stat()
+            key = source_key(str(p), st.st_size, st.st_mtime)
+        else:
+            key = source_key(src)
+    cached = load_cached(key)
+    if not cached or not cached.get("words"):
+        raise ValueError(f"No cached transcript found for key: {key}")
+    return key, cached["words"]
+
+
+def _transcript_search(a: Dict[str, Any]) -> Dict[str, Any]:
+    from app.clipper.transcript_tools import find_in_transcript
+    key, words = _load_words(a)
+    hits = find_in_transcript(words, str(a.get("query") or ""), fuzzy=float(a.get("fuzzy") or 0.0),
+                              context_words=int(a.get("context_words", 5)))
+    return {"transcript_key": key, "count": len(hits), "hits": hits}
+
+
+def _transcript_export(a: Dict[str, Any]) -> Dict[str, Any]:
+    from app.clipper.transcript_tools import export_transcript
+    from app.config import get_download_dir
+    key, words = _load_words(a)
+    fmt = str(a.get("format") or "srt").lower().strip()
+    text = export_transcript(words, fmt=fmt)
+    out_raw = str(a.get("out_path") or "").strip()
+    if out_raw:
+        out_p = Path(out_raw).expanduser().resolve()
+        allowed_roots = [Path.home().resolve(), get_download_dir().resolve()]
+        if not any(out_p == root or root in out_p.parents for root in allowed_roots):
+            raise ValueError("out_path must be inside your user folder or download folder")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(text, encoding="utf-8")
+        return {"transcript_key": key, "format": fmt, "path": str(out_p), "chars": len(text)}
+    return {"transcript_key": key, "format": fmt, "text": text}
+
+
 TOOLS: Dict[str, Dict[str, Any]] = {
     "job_status": {
         "description": "Progress of a background job: status (queued/running/done/error/cancelled), message and result.",
@@ -142,6 +187,34 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "required": ["video_path"],
         },
         "run": _quick_edit,
+    },
+    "transcript_search": {
+        "description": "Search a cached transcript for exact, normalized, or fuzzy phrase hits with start/end timestamps.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "YouTube URL or local file path"},
+                "transcript_key": {"type": "string", "description": "Cached transcript key (optional if source is given)"},
+                "query": {"type": "string", "description": "Phrase to search for"},
+                "fuzzy": {"type": "number", "description": "Optional similarity threshold (0.5-1.0) for approximate hits"},
+                "context_words": {"type": "integer", "description": "Surrounding words to include (default 5)"},
+            },
+            "required": ["query"],
+        },
+        "run": _transcript_search,
+    },
+    "transcript_export": {
+        "description": "Export a cached transcript to SRT, WebVTT, TXT, or TSV.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "YouTube URL or local file path"},
+                "transcript_key": {"type": "string", "description": "Cached transcript key (optional if source is given)"},
+                "format": {"type": "string", "enum": ["srt", "vtt", "txt", "tsv"]},
+                "out_path": {"type": "string", "description": "Optional output file path"},
+            },
+        },
+        "run": _transcript_export,
     },
 }
 

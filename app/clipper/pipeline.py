@@ -17,6 +17,7 @@ from app.clipper.engine import _loudness_per_second, format_timestamp, is_url, p
 from app.clipper.source import download_audio_only
 from app.clipper.transcript import (fetch_youtube_captions, load_cached, parse_srt_vtt, save_cached, source_key,
                                     transcribe_audio, whisper_available, devanagari_to_hinglish)
+from app.clipper.transcript_tools import build_initial_prompt
 from app.clipper.viral import find_moments, tier_for
 from app.clipper.visuals import plan_cards_offline
 from app.config import BASE_DIR, get_settings
@@ -105,9 +106,10 @@ def get_transcript(source: str, meta: Dict, language: Optional[str] = None) -> D
             audio = str(download_audio_only(source, _cache_dir()))
     jobs.message("Transcribing speech on this computer (first run downloads the model)...")
     model = get_settings().get("whisper_model", "base")
+    prompt = build_initial_prompt(title=meta.get("title", ""), uploader=meta.get("uploader", ""))
     try:
         with heavy_job(), jobs.span(20, 80):
-            tr = transcribe_audio(audio, model, language, on_progress=jobs.report_fraction)
+            tr = transcribe_audio(audio, model, language, on_progress=jobs.report_fraction, initial_prompt=prompt)
     except jobs.Cancelled:
         raise
     except Exception as e:
