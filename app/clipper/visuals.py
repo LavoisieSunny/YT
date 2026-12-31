@@ -379,7 +379,8 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
         return []
     from app.clipper.viral import llm_json, _num
     cfg = get_settings()
-    stock = bool((cfg.get("pexels_api_key") or "").strip() or (cfg.get("pixabay_api_key") or "").strip())
+    # Always allow stock B-roll beats: uses Pexels/Pixabay if keyed, else zero-key Wikimedia/local B-roll fallback
+    stock = True
     speech = " ".join((f"[{a:.0f}s] " if i % 8 == 0 else "") + t for i, (a, b, t) in enumerate(words))
     spoken = " ".join(t for _, _, t in words)
     heard = set(re.sub(r"\W", "", t.lower()) for _, _, t in words)

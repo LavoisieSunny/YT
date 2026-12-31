@@ -56,14 +56,69 @@ def _fetch_pixabay(key: str, query: str, out: Path) -> Optional[Path]:
     return None
 
 
+def _fetch_wikimedia(query: str, out: Path) -> Optional[Path]:
+    """Zero-key, zero-login public-domain stock video search via Wikimedia Commons."""
+    words = query.split()
+    headers = {"User-Agent": "ReelCraftStudio/1.0 (local desktop tool)"}
+    for q in dict.fromkeys([query, " ".join(words[-2:]), words[0]]):
+        r = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            headers=headers,
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrnamespace": 6,
+                "gsrsearch": f"filetype:video {q}",
+                "gsrlimit": 5,
+                "prop": "imageinfo",
+                "iiprop": "url|mime|size",
+                "format": "json",
+            },
+            timeout=15,
+        )
+        r.raise_for_status()
+        pages = (r.json().get("query") or {}).get("pages") or {}
+        for page in pages.values():
+            for info in page.get("imageinfo") or []:
+                mime = str(info.get("mime") or "")
+                size = int(info.get("size") or 0)
+                url = info.get("url") or ""
+                if url and ("mp4" in mime or "webm" in mime) and 50_000 <= size <= 25_000_000:
+                    ext = ".webm" if "webm" in mime else ".mp4"
+                    target = out.with_suffix(ext)
+                    with requests.get(url, headers=headers, stream=True, timeout=60) as d:
+                        d.raise_for_status()
+                        with open(target, "wb") as fh:
+                            for block in d.iter_content(1 << 20):
+                                fh.write(block)
+                    return target
+    return None
+
+
+def _fetch_local_broll(query: str, out: Path) -> Optional[Path]:
+    """Fallback to local B-roll folder if user has placed clips in app/assets/broll."""
+    try:
+        from app.video_studio.pro_editor import BROLL_DIR
+        if not BROLL_DIR.exists():
+            return None
+        clips = sorted(p for p in BROLL_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".webm"))
+        if not clips:
+            return None
+        q_words = [w.lower() for w in query.split() if len(w) > 2]
+        for c in clips:
+            if any(w in c.stem.lower() for w in q_words):
+                return c
+        return clips[hash(query) % len(clips)]
+    except Exception:
+        return None
+
+
 def fetch_broll(query: str, out: Path) -> Optional[Path]:
     if not query:
         return None
     cfg = get_settings()
     pexels_key = (cfg.get("pexels_api_key") or "").strip()
     pixabay_key = (cfg.get("pixabay_api_key") or "").strip()
-    if not pexels_key and not pixabay_key:
-        return None
     try:
         if pexels_key:
             res = _fetch_pexels(pexels_key, query, out)
@@ -73,6 +128,9 @@ def fetch_broll(query: str, out: Path) -> Optional[Path]:
             res = _fetch_pixabay(pixabay_key, query, out)
             if res:
                 return res
+        res = _fetch_wikimedia(query, out)
+        if res:
+            return res
     except Exception as e:
         log.warning("Stock footage failed for %r: %s", query, e)
-    return None
+    return _fetch_local_broll(query, out)
