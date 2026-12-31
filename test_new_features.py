@@ -52,6 +52,14 @@ try:
     check("desk: written with copy buttons", desk.name == "UPLOAD_DESK.html" and "Copy" in page)
     check("desk: titles are HTML-escaped", "<b>flags</b>" not in page and "&lt;b&gt;" in page)
     check("desk: per-clip text files", (out / "01_a" / "youtube_description.txt").exists())
+
+    # hyperframes optional motion-graphics bridge
+    from app.clipper import hyperframes as hf
+    q_html = hf.card_to_html({"kind": "quote", "title": "Fear is unexamined preparation", "hl": "Fear"}, 4.0)
+    f_html = hf.card_to_html({"kind": "flow", "title": "Loop", "items": ["Fear", "Prep", "Calm"]}, 4.0)
+    check("hyperframes: generates animated HTML for quote and flow cards", "hyperframes:duration" in q_html and "w hl" in q_html and "flow-box" in f_html)
+    hf.shutil.which = lambda *a: None
+    check("hyperframes: returns None cleanly when Node/CLI is not installed", hf.render_motion_card({"kind": "stat", "title": "3x"}, tmp / "hf.mp4", 3.0) is None)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{passed} passed, {failed} failed")

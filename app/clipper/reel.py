@@ -123,6 +123,16 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                             footage[len(card_files)] = clip; made.append(clip)
                         else:
                             c = dict(c, kind="stat", caption="")
+                    elif settings.get("use_hyperframes") and not c.get("cont"):
+                        from app.clipper.hyperframes import render_motion_card
+                        hf_clip = render_motion_card(c, temp / f"hf_{stamp}_{i}.mp4", b - a, OW, BOT)
+                        if hf_clip:
+                            from PIL import Image
+                            footage[len(card_files)] = hf_clip; made.append(hf_clip)
+                            Image.new("RGBA", (OW, BOT), (0, 0, 0, 0)).save(png); made.append(png)
+                            fade_in.append(False)
+                            card_files.append((png, a, b))
+                            continue
                     render_card(c, png); made.append(png)
                     fade_in.append(not c.get("cont"))
                     card_files.append((png, a, b))

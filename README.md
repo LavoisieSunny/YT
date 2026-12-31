@@ -78,3 +78,8 @@ Shorts tab -> "Learn the edit style of a viral video": paste a link (or a file i
 changes, caption colour/position, split-vs-full layout, loudness, pauses and (if captions exist) speech pace
 (`app/clipper/stylelearn.py`), then **Apply** sets the punch-in zoom period/strength, default caption style and default layout for new reels.
 It measures style only; caption colour and layout are pixel estimates. It does not copy footage, audio or words.
+
+## HyperFrames motion-graphics (optional)
+`app/clipper/hyperframes.py` can render animated HTML5/CSS explainer cards (`flow`, `stat`, `quote`, `steps`, `compare`) using
+[heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) when Node.js >= 22.19 and `hyperframes` are installed (`USE_HYPERFRAMES=true`).
+Without Node/HyperFrames (including `.exe` builds), the app uses its built-in Pillow + FFmpeg renderer automatically.

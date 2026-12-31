@@ -12,3 +12,7 @@ python-docx               # Word guides (Download All, Kids Studio)
 # gTTS                   # optional fallback voice if edge-tts is blocked
 pywebview                 # optional: native window (the app opens in your browser without it)
 pywin32; sys_platform == "win32"   # Windows only
+
+# --- optional: HyperFrames HTML motion-graphics (not needed for .exe; Pillow+FFmpeg is built-in) ---
+# Requires Node.js >= 22.19 + Chromium + FFmpeg, then:  npm i -g hyperframes
+# Enable via Settings / .env:  USE_HYPERFRAMES=true
