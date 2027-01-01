@@ -22,6 +22,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import requests
 
 from app import jobs
+from app.clipper import playbook
 
 from app.utils.sync_tools import Word
 
@@ -492,7 +493,7 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
                   "Reject greetings, sponsors, generic advice, setup without payoff, and plain storytelling with no lesson. Return fewer, or none, rather than filler. "
                   "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
                   'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"value":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
-                  + "\n".join(chunk))
+                  + playbook.prompt_block(("hook", "selection", "retention", "editing")) + "\n".join(chunk))
         try:
             items = llm_json(api_key, prompt).get("clips", [])
         except Exception as e:
@@ -537,7 +538,7 @@ def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
               "ONLY keep clips that BOTH grab attention on the very first line AND leave the viewer smarter (a concrete lesson, counter-intuitive truth, framework, or high-stakes insight). "
               "Returning none is better than passing boring narration. 'title' must say exactly what the speaker claims, never more; Hinglish if Hindi speech. "
               "'score' 0-99, above 85 ONLY if both the opening hook and the takeaway are exceptional. "
-              'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + body)
+              'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + playbook.prompt_block(("hook", "selection", "retention")) + body)
     out: List[Dict] = []
     for it in (x for x in llm_json(api_key, prompt).get("ranked", []) if isinstance(x, dict)):
         k, score = int(_num(it.get("id"), -1)), max(0, min(99, int(_num(it.get("score"), 0))))

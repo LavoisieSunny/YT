@@ -949,6 +949,20 @@
         <div id="cpStyleStatus" class="cp-hint" aria-live="polite"></div>
         <div id="cpStyleOut"></div>
       </details>
+      <details class="cp-card" style="margin-bottom:16px">
+        <summary><b>My viral playbook</b> <span class="cp-hint" id="cpPbCount"></span></summary>
+        <p class="cp-hint">Rules from creators you trust. Paste a video link (its captions are read) or paste a transcript / your own notes: the app lists the concrete rules, you tick the ones to keep, and the saved rules guide clip selection, visuals, titles, descriptions and hashtags.</p>
+        <input id="cpPbUrl" type="text" placeholder="YouTube link (optional)" style="width:100%;margin-bottom:6px">
+        <textarea id="cpPbText" rows="3" placeholder="...or paste the transcript / your notes here" style="width:100%"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+          <button type="button" class="cp-btn cp-btn-primary" id="cpPbGo">Find the rules</button>
+          <input id="cpPbNew" type="text" placeholder="or type one rule yourself" style="flex:1;min-width:200px">
+          <button type="button" class="cp-btn cp-btn-ghost" id="cpPbAdd">Add</button>
+        </div>
+        <div id="cpPbStatus" class="cp-hint" aria-live="polite"></div>
+        <div id="cpPbCandidates"></div>
+        <div id="cpPbList"></div>
+      </details>
       <div class="cp-hero">
         <div>
           <h1>Shorts &amp; Reels Studio</h1>

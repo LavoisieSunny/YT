@@ -433,6 +433,50 @@
   }
   if ($('cpStyleGo')) $('cpStyleGo').addEventListener('click', learnStyle);
 
+  // ---------------------------------------------------------------- viral playbook
+  async function loadPlaybook() {
+    const box = $('cpPbList');
+    if (!box) return;
+    try {
+      const d = await api('/api/playbook');
+      clear(box);
+      $('cpPbCount').textContent = d.rules.length ? `(${d.rules.filter((r) => r.enabled).length} of ${d.rules.length} rules on)` : '';
+      d.rules.forEach((r) => box.append(h('div', { style: 'display:flex;gap:8px;align-items:center;padding:4px 0' }, [
+        h('input', { type: 'checkbox', checked: r.enabled, 'aria-label': 'Use this rule', onchange: (e) => api(`/api/playbook/${r.id}/toggle`, { method: 'POST', body: JSON.stringify({ enabled: e.target.checked }) }).then(loadPlaybook).catch((x) => toast(x.message, true)) }),
+        h('span', { style: 'flex:1', text: `[${r.area}] ${r.text}` }),
+        h('button', { type: 'button', class: 'cp-btn cp-btn-ghost cp-small', text: 'Delete', onclick: () => api(`/api/playbook/${r.id}`, { method: 'DELETE' }).then(loadPlaybook).catch((x) => toast(x.message, true)) })])));
+    } catch (e) { /* optional */ }
+  }
+  async function saveRules(rules, source) {
+    await api('/api/playbook/save', { method: 'POST', body: JSON.stringify({ rules, source }) });
+    clear($('cpPbCandidates')); loadPlaybook();
+  }
+  async function learnPlaybook() {
+    const url = $('cpPbUrl').value.trim(), text = $('cpPbText').value.trim(), st = $('cpPbStatus'), go = $('cpPbGo'), cand = $('cpPbCandidates');
+    go.disabled = true; clear(cand); st.textContent = 'Starting...';
+    try {
+      const { job_id } = await api('/api/playbook/learn', { method: 'POST', body: JSON.stringify({ url, text }) });
+      for (;;) {
+        const j = await api('/api/jobs/' + job_id);
+        st.textContent = j.message || '';
+        if (j.status === 'done') {
+          const r = j.result, boxes = [];
+          st.textContent = `Found ${r.rules.length} rules${r.title ? ' in: ' + r.title : ''}. Untick any you do not want.`;
+          r.rules.forEach((x) => { const cb = h('input', { type: 'checkbox', checked: true }); boxes.push([cb, x]);
+            cand.append(h('label', { style: 'display:flex;gap:8px;padding:3px 0' }, [cb, h('span', { text: `[${x.area}] ${x.text}` })])); });
+          cand.append(h('button', { type: 'button', class: 'cp-btn cp-btn-primary cp-small', text: 'Save the ticked rules', onclick: () => saveRules(boxes.filter(([cb]) => cb.checked).map(([, x]) => x), r.source).then(() => { st.textContent = 'Saved.'; }).catch((e) => toast(e.message, true)) }));
+          break;
+        }
+        if (j.status !== 'running' && j.status !== 'queued') throw new Error(j.error || j.status);
+        await new Promise((res) => setTimeout(res, 1200));
+      }
+    } catch (e) { st.textContent = e.message; }
+    go.disabled = false;
+  }
+  if ($('cpPbGo')) $('cpPbGo').addEventListener('click', learnPlaybook);
+  if ($('cpPbAdd')) $('cpPbAdd').addEventListener('click', () => { const t = $('cpPbNew').value.trim(); if (t) saveRules([{ text: t, area: 'other' }], 'typed by me').then(() => { $('cpPbNew').value = ''; }).catch((e) => toast(e.message, true)); });
+  loadPlaybook();
+
   // ---------------------------------------------------------------- podcast folders
   async function loadFolders() {
     const box = $('cpFolders');

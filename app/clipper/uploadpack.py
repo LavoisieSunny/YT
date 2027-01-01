@@ -23,7 +23,18 @@ def _fields(kit: Dict, c: Dict, credit: str) -> List[Tuple[str, str]]:
     return [(k, v) for k, v in out if str(v).strip()]
 
 
+CHECKLIST_AREAS = ("posting", "thumbnail", "hashtags", "title", "description")
+
+
+def checklist_rules() -> List[str]:
+    """Enabled playbook rules that are about uploading (not about picking clips), for the pre-upload checklist."""
+    from app.clipper import playbook
+    return [r["text"] for r in playbook.load() if r.get("enabled", True) and r.get("area") in CHECKLIST_AREAS]
+
+
 def write_pack(out_dir: Path, entries: List[Tuple[int, str, Dict]], title: str, source: str, creator: str, write_txt: bool = True) -> Path:
+    rules = checklist_rules()
+    checklist_html = ("<section><h2>Before you upload (your playbook)</h2>" + "".join(f'<label class="done"><input type="checkbox"> {E(r)}</label>' for r in rules) + "</section>") if rules else ""
     credit = f"Original: {creator} - {source}" if creator else f"Original: {source}"
     cards = []
     for idx, rel, c in entries:
@@ -49,7 +60,7 @@ small{{color:var(--mut);font-weight:400}}.g{{display:grid;grid-template-columns:
 .f{{margin-bottom:10px}}.h{{display:flex;justify-content:space-between;align-items:center}}button{{background:var(--ac);color:#111;border:0;border-radius:6px;padding:4px 12px;cursor:pointer;font-weight:600}}
 pre{{white-space:pre-wrap;word-break:break-word;margin:4px 0 0;background:var(--bg);padding:8px 10px;border-radius:6px;font:13px/1.45 ui-monospace,monospace}}
 .done{{display:block;margin-top:8px;color:var(--mut)}}section.ok{{opacity:.5}}@media(max-width:720px){{.g{{grid-template-columns:1fr}}}}</style></head><body>
-<h1>{E(title)}</h1><p style="color:var(--mut)">{len(entries)} clips. Click Copy, paste into YouTube or Instagram, tick Uploaded.</p>{''.join(cards)}
+<h1>{E(title)}</h1><p style="color:var(--mut)">{len(entries)} clips. Click Copy, paste into YouTube or Instagram, tick Uploaded.</p>{checklist_html}{''.join(cards)}
 <script>
 function cp(b){{var t=b.closest('.f').querySelector('pre').innerText;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(function(){{var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}});var o=b.textContent;b.textContent='Copied';setTimeout(function(){{b.textContent=o}},1200)}}
 var K='desk:'+document.title;function mark(c){{c.closest('section').classList.toggle('ok',c.checked);try{{var s=JSON.parse(localStorage.getItem(K)||'{{}}');s[c.closest('section').dataset.id]=c.checked;localStorage.setItem(K,JSON.stringify(s))}}catch(e){{}}}}

@@ -112,6 +112,10 @@ def _transcript_export(a: Dict[str, Any]) -> Dict[str, Any]:
 
 
 TOOLS: Dict[str, Dict[str, Any]] = {
+    "playbook_list": {
+        "description": "The user's viral playbook: rules (hook, title, editing...) collected from creators they trust, and whether each is enabled.",
+        "input_schema": {"type": "object", "properties": {}},
+        "run": lambda a: {"rules": __import__("app.clipper.playbook", fromlist=["load"]).load()}},
     "job_status": {
         "description": "Progress of a background job: status (queued/running/done/error/cancelled), message and result.",
         "input_schema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},

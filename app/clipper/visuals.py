@@ -378,6 +378,7 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
     if not api_key or not words:
         return []
     from app.clipper.viral import llm_json, _num
+    from app.clipper import playbook
     cfg = get_settings()
     # Always allow stock B-roll beats: uses Pexels/Pixabay if keyed, else zero-key Wikimedia/local B-roll fallback
     stock = True
@@ -391,7 +392,7 @@ def plan_cards(words: Sequence[Word], clip_dur: float, api_key: str = "", max_ca
               "flow (3 items, each max 22 chars, showing cause -> effect -> result the speaker actually described), "
               "steps (title + 2-3 items), compare (left/right, label + up to 2 items), stat (title = a number actually said, caption). "
               "Never invent facts or numbers. Hindi/Hinglish speech: on-screen text in Hinglish. Items max 30 chars, no emoji. "
-              'JSON only: {"cards":[{"start":0,"kind":"flow","title":"","hl":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + speech)
+              'JSON only: {"cards":[{"start":0,"kind":"flow","title":"","hl":"","items":[],"query":"","caption":"","left":{"label":"","items":[]},"right":{"label":"","items":[]}}]}\n\n' + playbook.prompt_block(("editing", "captions", "retention")) + speech)
     try:
         raw = sorted((x for x in llm_json(api_key, prompt, 60).get("cards", []) if isinstance(x, dict)), key=lambda x: _num(x.get("start")))[:max_cards]
     except Exception as e:

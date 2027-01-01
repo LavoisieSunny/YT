@@ -83,3 +83,9 @@ It measures style only; caption colour and layout are pixel estimates. It does n
 `app/clipper/hyperframes.py` can render animated HTML5/CSS explainer cards (`flow`, `stat`, `quote`, `steps`, `compare`) using
 [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) when Node.js >= 22.19 and `hyperframes` are installed (`USE_HYPERFRAMES=true`).
 Without Node/HyperFrames (including `.exe` builds), the app uses its built-in Pillow + FFmpeg renderer automatically.
+
+## My viral playbook
+Shorts tab -> "My viral playbook". Paste a video link (its captions are read) or paste a transcript / your own notes. The app lists the concrete
+rules the speaker gives; you tick the ones to keep. Saved, enabled rules are added to the prompts that pick clips, judge them, plan the visuals and
+write titles/descriptions/hashtags (`app/clipper/playbook.py`), and the posting/thumbnail rules appear as a checklist at the top of the upload desk
+and the Word guide. Rules are stored in `app_data/playbook.json`; switch any off or delete it.

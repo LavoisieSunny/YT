@@ -1445,6 +1445,11 @@ def _write_post_guide(out_dir: Path, req, source: str, creator: str, entries, fa
     meta_p.add_run(f"{source}\n")
     meta_p.add_run("Total Reels: ").bold = True
     meta_p.add_run(str(len(entries)))
+    from app.clipper.uploadpack import checklist_rules
+    if checklist_rules():
+        doc.add_heading("Before you upload (your playbook)", level=2)
+        for rule in checklist_rules():
+            doc.add_paragraph(rule, style="List Bullet")
     for idx, fname, c in entries:
         kit = c.get("postkit") or {}
         yt, ig = kit.get("youtube") or {}, kit.get("instagram") or {}
@@ -1532,6 +1537,80 @@ def api_learn_style(req: LearnStyleRequest):
         return {"title": title, "metrics": metrics, "recommendation": recommend(metrics)}
 
     return {"job_id": jobs.submit(work, "Learn edit style")} if req.background else work()
+
+
+# ------------------------------------------------------------------ viral playbook
+class PlaybookLearnRequest(BaseModel):
+    url: str = ""
+    text: str = ""
+    title: str = ""
+    background: bool = True
+
+
+class PlaybookSaveRequest(BaseModel):
+    rules: List[Dict[str, Any]]
+    source: str = ""
+
+
+class PlaybookToggleRequest(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/playbook")
+def api_playbook():
+    from app.clipper import playbook
+    return {"rules": playbook.load(), "areas": list(playbook.AREAS)}
+
+
+@app.post("/api/playbook/learn")
+def api_playbook_learn(req: PlaybookLearnRequest):
+    """Candidate rules from a video's captions or from pasted text. Nothing is saved until the user picks the rules to keep."""
+    from app.clipper import playbook
+    from app.clipper.transcript import fetch_youtube_captions
+    key = (get_settings().get("gemini_api_key") or get_settings().get("anthropic_api_key") or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="Add a Gemini or Claude API key in Settings first.")
+    if not req.url.strip() and len(req.text.strip()) < 200:
+        raise HTTPException(status_code=400, detail="Paste a video link, or paste the transcript / your notes (a few paragraphs).")
+
+    def work():
+        title, text = req.title.strip(), req.text.strip()[:200_000]
+        if not text:
+            jobs.message("Reading the video's captions...")
+            cap = fetch_youtube_captions(req.url.strip())
+            if not cap or not cap.get("words"):
+                raise ValueError("No captions were found for that video. Paste its transcript or your notes instead.")
+            text = " ".join(w[2] for w in cap["words"])
+            try:
+                title = title or str(probe_video_metadata(req.url.strip()).get("title") or "")
+            except Exception:
+                pass
+        jobs.message("Finding the concrete rules...")
+        return {"title": title, "source": req.url.strip() or title, "rules": playbook.extract_rules(key, text, title)}
+
+    return {"job_id": jobs.submit(work, "Learn viral playbook")} if req.background else work()
+
+
+@app.post("/api/playbook/save")
+def api_playbook_save(req: PlaybookSaveRequest):
+    from app.clipper import playbook
+    return {"rules": playbook.add_rules(req.rules[:60], req.source)}
+
+
+@app.post("/api/playbook/{rid}/toggle")
+def api_playbook_toggle(rid: str, req: PlaybookToggleRequest):
+    from app.clipper import playbook
+    if not playbook.set_enabled(rid, req.enabled):
+        raise HTTPException(status_code=404, detail="Rule not found")
+    return {"status": "ok"}
+
+
+@app.delete("/api/playbook/{rid}")
+def api_playbook_delete(rid: str):
+    from app.clipper import playbook
+    if not playbook.delete(rid):
+        raise HTTPException(status_code=404, detail="Rule not found")
+    return {"status": "deleted"}
 
 
 @app.post("/api/clipper/apply-style")

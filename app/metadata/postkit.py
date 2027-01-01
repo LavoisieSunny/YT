@@ -142,6 +142,8 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
             effective_provider = "gemini"
 
     niche_txt = {"worship": "worship / sermon", "kids": "kids songs", "motivation": "motivation"}.get(niche, "podcast clips")
+    from app.clipper.playbook import prompt_block as _pb
+    pb_block = _pb(("title", "description", "hashtags", "hook", "posting", "thumbnail"))
     seo_block = ""
     if seo and (seo.get("primary") or seo.get("show")):
         others = [p["name"] for p in seo.get("people", []) if p["name"] != seo.get("primary")]
@@ -152,7 +154,7 @@ def build_postkit_ai(api_key: str = "", hook_title: str = "", text: str = "", ni
     prompt = f"""You are a YouTube Shorts and Instagram Reels growth editor for {niche_txt}. Write the posting kit for ONE vertical clip.
 Language: same as the speech (Hindi speech -> Hinglish in Latin letters; English -> English). Be truthful: never promise what the clip does not show.
 Clip hook: {hook_title}
-{seo_block}Source: {source_title}
+{seo_block}{pb_block}Source: {source_title}
 Transcript: {text[:2400]}
 Rules:
 - yt_titles: 5 options, each <=65 chars; vary the angle (claim, question, number, "why", named-person angle). The searchable topic keyword within the first 40 chars. A curiosity gap or bold claim the clip pays off. No ALL CAPS, at most one emoji.
