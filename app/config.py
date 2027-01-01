@@ -66,7 +66,8 @@ _SETTINGS_SCHEMA = {
     "colab_api_url": (str, ""),
     "use_cloud_gpu": (bool, True),
     "use_hyperframes": (bool, False),     # optional HTML5 motion cards (requires Node >= 22 + hyperframes CLI)
-    "tighten_pauses": (bool, False),      # cut dead-air pauses inside Reels while keeping captions in sync
+    "tighten_pauses": (bool, True),       # cut dead-air pauses inside Reels while keeping captions in sync
+    "warm_grade": (bool, True),           # subtle warm color grade on speaker video
     "auto_subtitles": (bool, True),     # clipper: transcribe with faster-whisper when installed
     "whisper_model": (str, "base"),     # tiny / base / small  (base int8 ~ 300 MB RAM)
     "ig_hashtag_limit": (int, 5),

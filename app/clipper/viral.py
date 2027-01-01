@@ -484,13 +484,13 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
     for n, chunk in enumerate(chunks):
         jobs.message(f"AI is reading the video ({n + 1}/{len(chunks)})")
         prompt = (f"You are a ruthless short-video editor{' for ' + niche if niche else ''}. Transcript lines are 'id|seconds|text'. "
-                  f"Find up to {want} moments that BOTH stop a stranger from scrolling in the first 2 seconds AND teach/deliver real value. "
-                  f"Each must be AT MOST {max_len:.0f} seconds (shorter is better). "
+                  f"Find up to {want} moments that BOTH stop a stranger from scrolling in the first 1.5 seconds AND teach/deliver real value. "
+                  f"Each must be AT MOST {max_len:.0f} seconds (30-60s sweet spot). "
                   "Every picked clip MUST have: "
-                  "(1) A scroll-stopping opening line at start_id (bold claim, counter-intuitive truth, surprising number, conflict, confession, or sharp question — NEVER 'and he wrote to him', 'so one day', host lead-ins, or mid-story narration); "
-                  "(2) Real informational/practical VALUE (a concrete takeaway, rule, mistake to avoid, mental model, or surprising fact a viewer can actually use — NEVER plain 'this happened then that happened' biography or boring narration); "
-                  "(3) Complete payoff by end_id. "
-                  "Reject greetings, sponsors, generic advice, setup without payoff, and plain storytelling with no lesson. Return fewer, or none, rather than filler. "
+                  "(1) A 1.5-second scroll-stopping opening line at start_id (specific, surprising, or contrarian claim, bold number, confession, or sharp question — NEVER vague openers, 'and he wrote to him', 'so one day', host lead-ins, or inside jokes); "
+                  "(2) Build-and-release rhythm + quotability (at least one punchy line someone could screenshot/post on X without context) + real VALUE (a concrete takeaway, framework, mistake to avoid, or surprising fact — NEVER plain 'this happened then that happened' narration); "
+                  "(3) Complete payoff by end_id (never cut off an unfinished thought). "
+                  "Reject greetings, sponsors, generic advice, loud laughter without setup, and plain storytelling with no lesson. Return fewer, or none, rather than filler. "
                   "Score each 0-10 honestly; 9+ is rare. Titles for Hindi/Hinglish speech must be in Hinglish. "
                   'JSON only: {"clips":[{"start_id":0,"end_id":0,"hook":0,"value":0,"payoff":0,"emotion":0,"standalone":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n'
                   + playbook.prompt_block(("hook", "selection", "retention", "editing")) + "\n".join(chunk))
@@ -530,12 +530,13 @@ def scout(api_key: str, segs: List[Dict], max_len: float, want: int, niche: str 
 def judge(api_key: str, cands: List[Dict], keep: int) -> List[Dict]:
     """Second opinion: compare the shortlisted moments against EACH OTHER and throw out the weak ones."""
     body = "\n\n".join(f"[{k}] {c['duration']:.0f}s\n{c['text'][:1500]}" for k, c in enumerate(cands))
-    prompt = ("These are shortlisted clips from one podcast. You are a ruthless Reels/Shorts viewer with your thumb ready to swipe in 2 seconds. "
+    prompt = ("These are shortlisted clips from one podcast. You are a ruthless Reels/Shorts viewer with your thumb ready to swipe in 1.5 seconds. "
               "Compare them with each other and REJECT any clip that: "
-              "(1) starts with weak narration, mid-story setup ('and then he said...', 'his loan was rejected...'), or takes >3s to hook; "
-              "(2) is just biographical storytelling or an event with NO actionable takeaway, surprising fact, or valuable insight for the viewer; "
-              "(3) repeats one idea in different words, rambles with filler, or needs earlier context. "
-              "ONLY keep clips that BOTH grab attention on the very first line AND leave the viewer smarter (a concrete lesson, counter-intuitive truth, framework, or high-stakes insight). "
+              "(1) starts with weak narration, mid-story setup ('and then he said...', 'his loan was rejected...'), or takes >2s to hook; "
+              "(2) is loud laughter without context, an inside joke needing earlier context, or an unfinished thought missing its payoff; "
+              "(3) is just biographical storytelling with NO actionable takeaway, quotable line, or valuable insight for the viewer; "
+              "(4) repeats one idea in different words or rambles with filler. "
+              "ONLY keep clips that BOTH grab attention on the very first line AND leave the viewer smarter with a quotable, self-contained insight (30-60s sweet spot). "
               "Returning none is better than passing boring narration. 'title' must say exactly what the speaker claims, never more; Hinglish if Hindi speech. "
               "'score' 0-99, above 85 ONLY if both the opening hook and the takeaway are exceptional. "
               'JSON only: {"ranked":[{"id":0,"score":0,"title":"max 55 chars","reason":"max 140 chars"}]}\n\n' + playbook.prompt_block(("hook", "selection", "retention")) + body)

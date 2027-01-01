@@ -175,8 +175,12 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                         cx = detect_active_speaker_crop(src, seek, duration, W, H, notes, crop_w=cw)
             cy = max(0, (H - ch) // 2)
             chain = []
+            warm = bool(get_settings().get("warm_grade", True)) and not draft
+            spk_label = "spk_raw" if warm else "spk"
             if split:
-                chain += speaker_filters(segs, cx, cw, ch, cy, OW, TOP, "spk")
+                chain += speaker_filters(segs, cx, cw, ch, cy, OW, TOP, spk_label)
+                if warm:
+                    chain.append(f"[{spk_label}]eq=contrast=1.04:saturation=1.10:brightness=0.01,colorbalance=rs=0.03:gs=0.01:bs=-0.03[spk]")
                 chain.append(_punch("spk", "top", OW, TOP))
                 chain.append(f"color=c=0x0b0f1a:s={OW}x{BOT}:r={FPS}[panel]")
                 prev = "panel"
@@ -206,7 +210,9 @@ def render_reel(source: str, start: float, duration: float, words_abs: Sequence[
                 )
                 chain.append(f"[bg][pip]overlay={px}:{py}:shortest=1[v1]")
             else:
-                chain += speaker_filters(segs, cx, cw, ch, cy, OW, OH, "spk")
+                chain += speaker_filters(segs, cx, cw, ch, cy, OW, OH, spk_label)
+                if warm:
+                    chain.append(f"[{spk_label}]eq=contrast=1.04:saturation=1.10:brightness=0.01,colorbalance=rs=0.03:gs=0.01:bs=-0.03[spk]")
                 chain.append(_punch("spk", "v1", OW, OH))
             cur = "v1"
 
